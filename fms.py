@@ -79,6 +79,8 @@ class NavSnapshot:
     active_leg_idx: int
     scroll_offset: int
     total_distance_nm: float
+    vor1: str = ""
+    vor2: str = ""
 
 
 class FmsState:
@@ -158,6 +160,8 @@ class FmsState:
             active_leg_idx=self.active_leg_idx,
             scroll_offset=self.scroll_offset,
             total_distance_nm=self.total_distance_nm(),
+            vor1=self.vor1,
+            vor2=self.vor2,
         )
 
     def _notify(self) -> None:
@@ -660,12 +664,16 @@ class FmsState:
             return
         if side == "L" and row == 1:
             self.vor1 = val[:6]
+            self._notify()
         elif side == "R" and row == 1:
             self.vor2 = val[:6]
+            self._notify()
         elif side == "L" and row == 3:
             self.ils = val[:6]
+            self._notify()
         elif side == "L" and row == 5:
             self.adf1 = val[:6]
+            self._notify()
 
     def _lsk_data(self, side: str, row: int) -> None:
         if side == "L" and row == 1:

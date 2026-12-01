@@ -171,6 +171,7 @@ class NavDatabase:
                 elevation_ft INTEGER NOT NULL,
                 runways TEXT NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS idx_airports_lat_lon ON airports(lat, lon);
 
             CREATE TABLE IF NOT EXISTS waypoints (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -182,6 +183,7 @@ class NavDatabase:
                 UNIQUE(ident, lat, lon)
             );
             CREATE INDEX IF NOT EXISTS idx_waypoints_ident ON waypoints(ident);
+            CREATE INDEX IF NOT EXISTS idx_waypoints_kind_lat_lon ON waypoints(kind, lat, lon);
 
             CREATE TABLE IF NOT EXISTS filed_plans (
                 plan_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -343,6 +345,96 @@ class NavDatabase:
         wpts = self.conn.execute("SELECT COUNT(*) FROM waypoints").fetchone()[0]
         plans = self.conn.execute("SELECT COUNT(*) FROM filed_plans").fetchone()[0]
         return int(apts), int(wpts), int(plans)
+
+    @staticmethod
+    def _bbox_clause(lat: float, lon: float, radius_nm: float) -> tuple[str, list[float]]:
+        d_lat = radius_nm / 60.0
+        cos_lat = max(0.15, math.cos(math.radians(lat)))
+        d_lon = min(180.0, (radius_nm / 60.0) / cos_lat)
+        min_lat = max(-90.0, lat - d_lat)
+        max_lat = min(90.0, lat + d_lat)
+        if d_lon >= 180.0:
+            return "lat BETWEEN ? AND ?", [min_lat, max_lat]
+        min_lon = lon - d_lon
+        max_lon = lon + d_lon
+        if min_lon < -180.0:
+            return "(lat BETWEEN ? AND ?) AND (lon >= ? OR lon <= ?)", [min_lat, max_lat, min_lon + 360.0, max_lon]
+        if max_lon > 180.0:
+            return "(lat BETWEEN ? AND ?) AND (lon >= ? OR lon <= ?)", [min_lat, max_lat, min_lon, max_lon - 360.0]
+        return "(lat BETWEEN ? AND ?) AND (lon BETWEEN ? AND ?)", [min_lat, max_lat, min_lon, max_lon]
+
+    def find_airports_nearby(
+        self, lat: float, lon: float, radius_nm: float, limit: int = 30, major_only: bool = False
+    ) -> list[Airport]:
+        """Return nearby airports within radius_nm, prioritizing larger/closer airports."""
+        where, params = self._bbox_clause(lat, lon, radius_nm)
+        extra = " AND LENGTH(icao) = 4 AND runways != ''"
+        if major_only:
+            extra += " AND (LENGTH(runways) - LENGTH(REPLACE(runways, ',', ''))) >= 3"
+        rows = self.conn.execute(f"SELECT * FROM airports WHERE {where}{extra}", params).fetchall()
+        # Fallback if database only has seed/small airports matching major_only
+        if major_only and not rows:
+            rows = self.conn.execute(
+                f"SELECT * FROM airports WHERE {where} AND LENGTH(icao) = 4 AND runways != ''", params
+            ).fetchall()
+
+        scored: list[tuple[int, float, Airport]] = []
+        for r in rows:
+            d = great_circle_nm(lat, lon, r["lat"], r["lon"])
+            if d > radius_nm:
+                continue
+            rwys = tuple(x for x in r["runways"].split(",") if x)
+            apt = Airport(
+                icao=r["icao"],
+                name=r["name"],
+                lat=r["lat"],
+                lon=r["lon"],
+                elevation_ft=r["elevation_ft"],
+                runways=rwys,
+            )
+            scored.append((-len(rwys), d, apt))
+        scored.sort(key=lambda item: (item[0], item[1]))
+        return [item[2] for item in scored[:limit]]
+
+    def find_vors_nearby(
+        self, lat: float, lon: float, radius_nm: float, limit: int = 35
+    ) -> list[Waypoint]:
+        """Return nearby VOR / VOR-DME / VORTAC navaids within radius_nm."""
+        where, params = self._bbox_clause(lat, lon, radius_nm)
+        rows = self.conn.execute(
+            f"SELECT * FROM waypoints WHERE kind IN ('VOR', 'VOR-DME', 'VORTAC') AND {where}",
+            params,
+        ).fetchall()
+        scored: list[tuple[float, Waypoint]] = []
+        for r in rows:
+            d = great_circle_nm(lat, lon, r["lat"], r["lon"])
+            if d > radius_nm:
+                continue
+            scored.append(
+                (
+                    d,
+                    Waypoint(
+                        ident=r["ident"],
+                        kind=r["kind"],
+                        lat=r["lat"],
+                        lon=r["lon"],
+                        freq=r["freq"],
+                    ),
+                )
+            )
+        scored.sort(key=lambda item: item[0])
+        # Deduplicate co-located entries sharing the same ident (e.g. seed + OurAirports)
+        result: list[Waypoint] = []
+        for _, wpt in scored:
+            if any(
+                existing.ident == wpt.ident and great_circle_nm(existing.lat, existing.lon, wpt.lat, wpt.lon) < 5.0
+                for existing in result
+            ):
+                continue
+            result.append(wpt)
+            if len(result) >= limit:
+                break
+        return result
 
 
 def great_circle_nm(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

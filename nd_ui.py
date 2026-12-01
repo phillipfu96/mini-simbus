@@ -58,6 +58,8 @@ class NavDisplayFrame(tk.Frame):
         self.range_idx: int = 3  # 80 NM default
         self.show_cstr: bool = True
         self.show_wpt_lbl: bool = True
+        self.show_arpt: bool = False
+        self.show_vor: bool = False
         self.snapshot: NavSnapshot = fms.get_nav_snapshot()
 
         self.font_hud = tkfont.Font(family="Consolas", size=10, weight="bold")
@@ -98,16 +100,20 @@ class NavDisplayFrame(tk.Frame):
         top_bar = tk.Frame(self, bg=BEZEL_BG, pady=4)
         top_bar.pack(fill="x")
 
-        tk.Label(top_bar, text="ND MODE:", bg=BEZEL_BG, fg=DIM, font=self.font_btn).pack(side="left", padx=(0, 4))
+        tk.Label(top_bar, text="ND:", bg=BEZEL_BG, fg=DIM, font=self.font_btn).pack(side="left", padx=(0, 4))
         for m in MODES:
-            b = self._make_btn(top_bar, m, lambda mode=m: self.set_mode(mode), width=5)
+            b = self._make_btn(top_bar, m, lambda mode=m: self.set_mode(mode), width=4)
             b.pack(side="left", padx=2)
             self._mode_btns[m] = b
 
-        self.cstr_btn = self._make_btn(top_bar, "CSTR", self._toggle_cstr, width=5)
+        self.cstr_btn = self._make_btn(top_bar, "CSTR", self._toggle_cstr, width=4)
         self.cstr_btn.pack(side="right", padx=2)
-        self.wpt_btn = self._make_btn(top_bar, "WPT", self._toggle_wpt, width=5)
+        self.wpt_btn = self._make_btn(top_bar, "WPT", self._toggle_wpt, width=4)
         self.wpt_btn.pack(side="right", padx=2)
+        self.vor_btn = self._make_btn(top_bar, "VOR", self._toggle_vor, width=4)
+        self.vor_btn.pack(side="right", padx=2)
+        self.arpt_btn = self._make_btn(top_bar, "ARPT", self._toggle_arpt, width=4)
+        self.arpt_btn.pack(side="right", padx=2)
 
         # Main EFIS CRT Canvas
         self.canvas = tk.Canvas(
@@ -139,6 +145,8 @@ class NavDisplayFrame(tk.Frame):
             b.config(bg=KEY_ACTIVE_BG if idx == self.range_idx else KEY_BG, fg=CYAN if idx == self.range_idx else KEY_FG)
         self.cstr_btn.config(bg=KEY_ACTIVE_BG if self.show_cstr else KEY_BG, fg=MAGENTA if self.show_cstr else KEY_FG)
         self.wpt_btn.config(bg=KEY_ACTIVE_BG if self.show_wpt_lbl else KEY_BG, fg=GREEN if self.show_wpt_lbl else KEY_FG)
+        self.vor_btn.config(bg=KEY_ACTIVE_BG if self.show_vor else KEY_BG, fg=CYAN if self.show_vor else KEY_FG)
+        self.arpt_btn.config(bg=KEY_ACTIVE_BG if self.show_arpt else KEY_BG, fg=MAGENTA if self.show_arpt else KEY_FG)
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode
@@ -157,6 +165,16 @@ class NavDisplayFrame(tk.Frame):
 
     def _toggle_wpt(self) -> None:
         self.show_wpt_lbl = not self.show_wpt_lbl
+        self._sync_button_styles()
+        self.redraw()
+
+    def _toggle_arpt(self) -> None:
+        self.show_arpt = not self.show_arpt
+        self._sync_button_styles()
+        self.redraw()
+
+    def _toggle_vor(self) -> None:
+        self.show_vor = not self.show_vor
         self._sync_button_styles()
         self.redraw()
 
@@ -242,6 +260,11 @@ class NavDisplayFrame(tk.Frame):
         self._draw_compass(cx, cy, radius, hdg_deg)
 
         if ref_lat is not None and ref_lon is not None:
+            # 0. Optional nearby ARPT / VOR background overlays
+            if self.show_arpt:
+                self._draw_airports_overlay(ref_lat, ref_lon, hdg_deg, cx, cy, px_per_nm)
+            if self.show_vor:
+                self._draw_vors_overlay(ref_lat, ref_lon, hdg_deg, cx, cy, px_per_nm)
             # 1. Active route (solid green)
             self._draw_route(self.snapshot.active_legs, ref_lat, ref_lon, hdg_deg, cx, cy, px_per_nm, is_tmpy=False)
             # 2. Temporary route (dashed yellow/amber)
@@ -294,6 +317,65 @@ class NavDisplayFrame(tk.Frame):
                     lx = cx + (radius + 13) * math.cos(ang)
                     ly = cy - (radius + 13) * math.sin(ang)
                     c.create_text(lx, ly, text=f"{deg // 10:02d}", fill=ND_TICK, font=self.font_lbl)
+
+    def _draw_airports_overlay(
+        self, ref_lat: float, ref_lon: float, hdg_deg: float, cx: float, cy: float, px_per_nm: float
+    ) -> None:
+        c = self.canvas
+        search_nm = self.range_nm * 1.45
+        apts = self.fms.db.find_airports_nearby(
+            ref_lat, ref_lon, radius_nm=search_nm, limit=35, major_only=(self.range_nm >= 160)
+        )
+        route_apts = {self.snapshot.origin, self.snapshot.destination}
+        placed: list[tuple[float, float]] = []
+        margin = 16
+        for apt in apts:
+            if apt.icao in route_apts:
+                continue
+            x, y = self._project(apt.lat, apt.lon, ref_lat, ref_lon, hdg_deg, cx, cy, px_per_nm)
+            if not (margin <= x <= self.size - margin and 38 <= y <= self.size - 24):
+                continue
+            if any((x - px) ** 2 + (y - py) ** 2 < 28 ** 2 for px, py in placed):
+                continue
+            placed.append((x, y))
+            # Airbus magenta 4-spoke airport star
+            r = 4
+            d = 3
+            c.create_line(x - r, y, x + r, y, fill=MAGENTA, width=1.2)
+            c.create_line(x, y - r, x, y + r, fill=MAGENTA, width=1.2)
+            c.create_line(x - d, y - d, x + d, y + d, fill=MAGENTA, width=1.2)
+            c.create_line(x - d, y + d, x + d, y - d, fill=MAGENTA, width=1.2)
+            c.create_text(x + 7, y, text=apt.icao, fill=MAGENTA, font=self.font_lbl, anchor="w")
+
+    def _draw_vors_overlay(
+        self, ref_lat: float, ref_lon: float, hdg_deg: float, cx: float, cy: float, px_per_nm: float
+    ) -> None:
+        c = self.canvas
+        search_nm = self.range_nm * 1.45
+        vors = self.fms.db.find_vors_nearby(ref_lat, ref_lon, radius_nm=search_nm, limit=35)
+        tuned = {v.strip().upper() for v in (self.snapshot.vor1, self.snapshot.vor2) if v.strip()}
+        placed: list[tuple[float, float]] = []
+        margin = 16
+        for wpt in vors:
+            x, y = self._project(wpt.lat, wpt.lon, ref_lat, ref_lon, hdg_deg, cx, cy, px_per_nm)
+            if not (margin <= x <= self.size - margin and 38 <= y <= self.size - 24):
+                continue
+            is_tuned = (wpt.ident in tuned) or (bool(wpt.freq) and wpt.freq in tuned)
+            if not is_tuned and any((x - px) ** 2 + (y - py) ** 2 < 28 ** 2 for px, py in placed):
+                continue
+            placed.append((x, y))
+            col = CYAN if is_tuned else MAGENTA
+            # Airbus VOR symbol (hexagon / cross-circle)
+            r = 5
+            pts = []
+            for k in range(6):
+                ang = math.radians(k * 60)
+                pts.extend((x + r * math.cos(ang), y + r * math.sin(ang)))
+            c.create_polygon(*pts, outline=col, fill=ND_BG, width=1.3 if is_tuned else 1.1)
+            c.create_oval(x - 1, y - 1, x + 1, y + 1, outline=col, fill=col)
+            c.create_text(x + 7, y - 4 if is_tuned and wpt.freq else y, text=wpt.ident, fill=col, font=self.font_lbl, anchor="w")
+            if is_tuned and wpt.freq:
+                c.create_text(x + 7, y + 7, text=wpt.freq, fill=CYAN, font=self.font_lbl, anchor="w")
 
     def _draw_route(
         self,

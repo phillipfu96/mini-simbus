@@ -392,6 +392,34 @@ LEMD       W00333.6 0034 ...
         self.assertIsNone(parse_coord_pair("N4065.0/W00210.0"))
         self.assertIsNone(parse_coord_pair("N9510.0/W00210.0"))
 
+    def test_nearby_airports_vors_and_rad_nav_snapshot(self) -> None:
+        # Near EGLL (London): EGLL and EGKK should be found within 50 NM, and nearby VORs (OCK, LAM, BNN, CPT)
+        egll = self.db.get_airport("EGLL")
+        self.assertIsNotNone(egll)
+        nearby_apts = self.db.find_airports_nearby(egll.lat, egll.lon, radius_nm=50.0)
+        apt_icaos = [a.icao for a in nearby_apts]
+        self.assertIn("EGLL", apt_icaos)
+        self.assertIn("EGKK", apt_icaos)
+
+        nearby_vors = self.db.find_vors_nearby(egll.lat, egll.lon, radius_nm=50.0)
+        vor_idents = [v.ident for v in nearby_vors]
+        self.assertIn("OCK", vor_idents)
+        self.assertIn("LAM", vor_idents)
+
+        # Antimeridian nearby query: airport at 179.5E should be found from 179.5W within 100 NM
+        self.db.add_airport("NFNA", "NAUSORI TEST", -18.0, 179.5, 17, "10,28")
+        self.db.add_waypoint("TVOR", "VOR-DME", -18.0, 179.5, "112.20")
+        self.assertIn("NFNA", [a.icao for a in self.db.find_airports_nearby(-18.0, -179.5, radius_nm=100.0)])
+        self.assertIn("TVOR", [v.ident for v in self.db.find_vors_nearby(-18.0, -179.5, radius_nm=100.0)])
+
+        # Tuning VOR1 on RAD NAV notifies ND listeners with updated vor1
+        snaps: list[NavSnapshot] = []
+        self.fms.add_listener(snaps.append)
+        self.fms.key_page("RAD_NAV")
+        self._type("115.30")
+        self.fms.press_lsk("L", 1)
+        self.assertEqual(snaps[-1].vor1, "115.30")
+
 
 if __name__ == "__main__":
     unittest.main()
