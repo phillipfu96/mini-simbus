@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from navdb import NavDatabase, Waypoint, great_circle_nm, initial_bearing_deg
+from navdb import Airport, NavDatabase, Waypoint, great_circle_nm, initial_bearing_deg
 from simbrief_parser import parse_coord_pair, parse_simbrief_navlog
 
 # Display colors supported by the MCDU UI
@@ -96,6 +96,7 @@ class FmsState:
         # INIT A / B fields
         self.origin: str = ""
         self.destination: str = ""
+        self.tmpy_destination: Optional[str] = None
         self.dep_runway: str = ""
         self.arr_runway: str = ""
         self.tmpy_dep_runway: Optional[str] = None
@@ -123,6 +124,7 @@ class FmsState:
         self.tmpy_legs: Optional[list[FplnLeg]] = None
         self.active_leg_idx: int = 0
         self.rev_leg_idx: int = 0
+        self._closest_apts: list[tuple[Airport, int, float]] = []
         self.last_filed_id: Optional[int] = None
 
         # Pilot-defined waypoint editor state
@@ -147,10 +149,13 @@ class FmsState:
         if callback in self._listeners:
             self._listeners.remove(callback)
 
+    def _display_destination(self) -> str:
+        return self.tmpy_destination if self.tmpy_destination is not None else self.destination
+
     def get_nav_snapshot(self) -> NavSnapshot:
         return NavSnapshot(
             origin=self.origin,
-            destination=self.destination,
+            destination=self._display_destination(),
             dep_runway=self.tmpy_dep_runway if self.tmpy_dep_runway is not None else self.dep_runway,
             arr_runway=self.tmpy_arr_runway if self.tmpy_arr_runway is not None else self.arr_runway,
             flt_nbr=self.flt_nbr,
@@ -184,6 +189,7 @@ class FmsState:
     def _ensure_tmpy(self) -> list[FplnLeg]:
         if self.tmpy_legs is None:
             self.tmpy_legs = copy.deepcopy(self.legs)
+            self.tmpy_destination = self.destination
             self.tmpy_dep_runway = self.dep_runway
             self.tmpy_arr_runway = self.arr_runway
         return self.tmpy_legs
@@ -192,6 +198,9 @@ class FmsState:
         if self.tmpy_legs is not None:
             self.legs = self.tmpy_legs
             self.tmpy_legs = None
+            if self.tmpy_destination is not None:
+                self.destination = self.tmpy_destination
+                self.tmpy_destination = None
             if self.tmpy_dep_runway is not None:
                 self.dep_runway = self.tmpy_dep_runway
                 self.tmpy_dep_runway = None
@@ -205,6 +214,7 @@ class FmsState:
 
     def erase_tmpy(self) -> None:
         self.tmpy_legs = None
+        self.tmpy_destination = None
         self.tmpy_dep_runway = None
         self.tmpy_arr_runway = None
         self.scroll_offset = min(self.scroll_offset, max(0, len(self.legs) - 1))
@@ -269,6 +279,9 @@ class FmsState:
             rwys = self._current_proc_runways()
             max_off = max(0, len(rwys) - 4)
             self.scroll_offset = max(0, min(max_off, self.scroll_offset + delta))
+        elif self.page == "CLOSEST_APTS":
+            max_off = max(0, len(self._closest_apts) - 4)
+            self.scroll_offset = max(0, min(max_off, self.scroll_offset + delta))
 
     # ------------------------------------------------------------------
     # LSK Dispatch
@@ -283,6 +296,7 @@ class FmsState:
             "VERT_REV": self._lsk_vert_rev,
             "DEPARTURE": self._lsk_departure,
             "ARRIVAL": self._lsk_arrival,
+            "CLOSEST_APTS": self._lsk_closest_apts,
             "DIR": self._lsk_dir,
             "PROG": self._lsk_prog,
             "PERF": self._lsk_perf,
@@ -319,6 +333,7 @@ class FmsState:
                 return
             self.origin = apt_o.icao
             self.destination = apt_d.icao
+            self.tmpy_destination = None
             self.dep_runway = ""
             self.arr_runway = ""
             self.tmpy_legs = None
@@ -496,11 +511,12 @@ class FmsState:
             self._return_to_fpln()
             return
         leg = legs[self.rev_leg_idx]
+        disp_dest = self._display_destination()
         is_orig = self.rev_leg_idx == 0 and leg.waypoint is not None and leg.waypoint.ident == self.origin
         is_dest = (
             self.rev_leg_idx == len(legs) - 1
             and leg.waypoint is not None
-            and leg.waypoint.ident == self.destination
+            and leg.waypoint.ident == disp_dest
         )
 
         if side == "L" and row == 6:
@@ -517,6 +533,10 @@ class FmsState:
             self.page = "ARRIVAL"
             return
 
+        if side == "L" and row == 2 and not is_dest:
+            self._open_closest_apts(leg)
+            return
+
         if side == "R" and row == 2 and not is_dest:
             val = self._consume_scratchpad()
             if not val:
@@ -524,6 +544,54 @@ class FmsState:
             if self._insert_waypoint_spec(val, self.rev_leg_idx):
                 self._return_to_fpln()
             return
+
+    def _open_closest_apts(self, leg: FplnLeg) -> None:
+        if leg.waypoint is None:
+            return
+        lat, lon = leg.waypoint.lat, leg.waypoint.lon
+        found: list[Airport] = []
+        for radius in (200.0, 600.0, 2000.0):
+            apts = self.db.find_airports_nearby(lat, lon, radius_nm=radius, limit=24, sort_by_distance=True)
+            found = [a for a in apts if a.icao != leg.waypoint.ident]
+            if len(found) >= 4:
+                break
+        self._closest_apts = [
+            (
+                apt,
+                initial_bearing_deg(lat, lon, apt.lat, apt.lon),
+                great_circle_nm(lat, lon, apt.lat, apt.lon),
+            )
+            for apt in found[:20]
+        ]
+        self.scroll_offset = 0
+        self.page = "CLOSEST_APTS"
+
+    def _lsk_closest_apts(self, side: str, row: int) -> None:
+        if side == "L" and row == 6:
+            self._return_to_fpln()
+            return
+        if side == "L" and 1 <= row <= 4:
+            idx = self.scroll_offset + (row - 1)
+            if idx < len(self._closest_apts):
+                apt, _, _ = self._closest_apts[idx]
+                target = self._ensure_tmpy()
+                keep_end = min(self.rev_leg_idx + 1, len(target))
+                new_dest_leg = FplnLeg(
+                    waypoint=Waypoint(apt.icao, "APT", apt.lat, apt.lon),
+                    alt_ft=apt.elevation_ft,
+                    via="DEST",
+                )
+                target[:] = target[:keep_end] + [new_dest_leg]
+                self.tmpy_destination = apt.icao
+                self.tmpy_arr_runway = ""
+                dest_idx = len(target) - 1
+                base_scroll = self._fpln_scroll_offset
+                if dest_idx < base_scroll:
+                    base_scroll = max(0, dest_idx - 1)
+                elif dest_idx >= base_scroll + 4:
+                    base_scroll = dest_idx - 3
+                self._fpln_scroll_offset = max(0, min(base_scroll, dest_idx))
+                self._return_to_fpln()
 
     def _lsk_departure(self, side: str, row: int) -> None:
         if side == "L" and row == 6:
@@ -557,7 +625,7 @@ class FmsState:
                 rwy = rwys[idx]
                 target = self._ensure_tmpy()
                 self.tmpy_arr_runway = rwy
-                apt = self.db.get_airport(self.destination)
+                apt = self.db.get_airport(self._display_destination())
                 if apt:
                     rwy_wpt = Waypoint(f"{apt.icao}{rwy}", "RWY", apt.lat, apt.lon)
                     # Replace existing arrival runway leg or insert right before destination
@@ -733,7 +801,7 @@ class FmsState:
     # Helpers
     # ------------------------------------------------------------------
     def _current_proc_runways(self) -> tuple[str, ...]:
-        icao = self.origin if self.page == "DEPARTURE" else self.destination
+        icao = self.origin if self.page == "DEPARTURE" else self._display_destination()
         apt = self.db.get_airport(icao) if icao else None
         if apt and apt.runways:
             return apt.runways
@@ -846,6 +914,7 @@ class FmsState:
 
         self.origin = apt_o.icao
         self.destination = apt_d.icao
+        self.tmpy_destination = None
         self.dep_runway = ""
         self.arr_runway = ""
         self.tmpy_legs = None
@@ -892,6 +961,7 @@ class FmsState:
         self.flt_nbr = plan.callsign
         self.origin = apt_o.icao
         self.destination = apt_d.icao
+        self.tmpy_destination = None
         self.dep_runway = ""
         self.arr_runway = ""
         self.tmpy_legs = None
@@ -972,6 +1042,7 @@ class FmsState:
             "VERT_REV": self._render_vert_rev,
             "DEPARTURE": self._render_proc_page,
             "ARRIVAL": self._render_proc_page,
+            "CLOSEST_APTS": self._render_closest_apts,
             "DIR": self._render_dir,
             "PROG": self._render_prog,
             "PERF": self._render_perf,
@@ -1064,10 +1135,11 @@ class FmsState:
                 rows.append((McduLine(), McduLine()))
 
         dest_dist = self.total_distance_nm()
+        disp_dest = self._display_destination()
         rows.append(
             (
                 McduLine(left=" DEST", right="DIST ", small=True, left_color=DIM, right_color=DIM),
-                McduLine(left=self.destination or "----", right=f"{dest_dist:5.0f}NM", left_color=AMBER if tmpy else GREEN, right_color=AMBER if tmpy else GREEN),
+                McduLine(left=disp_dest or "----", right=f"{dest_dist:5.0f}NM", left_color=AMBER if tmpy else GREEN, right_color=AMBER if tmpy else GREEN),
             )
         )
         if tmpy:
@@ -1090,8 +1162,9 @@ class FmsState:
         legs = self._display_legs()
         leg = legs[self.rev_leg_idx] if self.rev_leg_idx < len(legs) else None
         ident = leg.ident if leg else "-----"
+        disp_dest = self._display_destination()
         is_orig = self.rev_leg_idx == 0 and ident == self.origin
-        is_dest = self.rev_leg_idx == len(legs) - 1 and ident == self.destination
+        is_dest = self.rev_leg_idx == len(legs) - 1 and ident == disp_dest
 
         title = McduLine(center=f"LAT REV FROM {ident}", center_color=WHITE)
         r1_lbl = McduLine(left=" DEPARTURE" if is_orig else "", right="ARRIVAL " if is_dest else "", small=True)
@@ -1101,8 +1174,13 @@ class FmsState:
             left_color=WHITE,
             right_color=WHITE,
         )
-        r2_lbl = McduLine(right="NEXT WPT " if not is_dest else "", small=True)
-        r2_val = McduLine(right="[     ]" if not is_dest else "", right_color=CYAN)
+        r2_lbl = McduLine(left=" NEW DEST" if not is_dest else "", right="NEXT WPT " if not is_dest else "", small=True)
+        r2_val = McduLine(
+            left="<CLOSEST APTS" if not is_dest else "",
+            right="[     ]" if not is_dest else "",
+            left_color=CYAN,
+            right_color=CYAN,
+        )
 
         rows = [
             (r1_lbl, r1_val),
@@ -1114,9 +1192,28 @@ class FmsState:
         ]
         return title, rows, self._scratch_line()
 
+    def _render_closest_apts(self):
+        legs = self._display_legs()
+        ref_ident = legs[self.rev_leg_idx].ident if self.rev_leg_idx < len(legs) else "-----"
+        scroll_cue = " ↑↓" if len(self._closest_apts) > 4 else ""
+        title = McduLine(left="CLOSEST APTS", right=f"{ref_ident}{scroll_cue}", left_color=WHITE, right_color=GREEN)
+        rows: list[tuple[McduLine, McduLine]] = []
+        for i in range(4):
+            idx = self.scroll_offset + i
+            if idx < len(self._closest_apts):
+                apt, brg, dist = self._closest_apts[idx]
+                lbl = McduLine(left=f" {apt.name[:17]}", right=f"{brg:03d}° {dist:3.0f}NM ", small=True, left_color=DIM, right_color=DIM)
+                val = McduLine(left=f"<{apt.icao}", right="NEW DEST", left_color=CYAN, right_color=AMBER)
+                rows.append((lbl, val))
+            else:
+                rows.append((McduLine(), McduLine()))
+        rows.append((McduLine(left=" SELECT TO FINISH ROUTE", small=True, left_color=DIM), McduLine()))
+        rows.append((McduLine(left=" RETURN", small=True), McduLine(left="<F-PLN", left_color=WHITE)))
+        return title, rows, self._scratch_line()
+
     def _render_proc_page(self):
         is_dep = self.page == "DEPARTURE"
-        icao = self.origin if is_dep else self.destination
+        icao = self.origin if is_dep else self._display_destination()
         cur_rwy = (self.tmpy_dep_runway or self.dep_runway) if is_dep else (self.tmpy_arr_runway or self.arr_runway)
         rwys = self._current_proc_runways()
         title = McduLine(

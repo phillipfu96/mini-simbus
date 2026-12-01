@@ -364,7 +364,13 @@ class NavDatabase:
         return "(lat BETWEEN ? AND ?) AND (lon BETWEEN ? AND ?)", [min_lat, max_lat, min_lon, max_lon]
 
     def find_airports_nearby(
-        self, lat: float, lon: float, radius_nm: float, limit: int = 30, major_only: bool = False
+        self,
+        lat: float,
+        lon: float,
+        radius_nm: float,
+        limit: int = 30,
+        major_only: bool = False,
+        sort_by_distance: bool = False,
     ) -> list[Airport]:
         """Return nearby airports within radius_nm, prioritizing larger/closer airports."""
         where, params = self._bbox_clause(lat, lon, radius_nm)
@@ -393,7 +399,10 @@ class NavDatabase:
                 runways=rwys,
             )
             scored.append((-len(rwys), d, apt))
-        scored.sort(key=lambda item: (item[0], item[1]))
+        if sort_by_distance:
+            scored.sort(key=lambda item: (item[1], item[0]))
+        else:
+            scored.sort(key=lambda item: (item[0], item[1]))
         return [item[2] for item in scored[:limit]]
 
     def find_vors_nearby(

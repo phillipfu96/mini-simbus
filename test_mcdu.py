@@ -420,6 +420,52 @@ LEMD       W00333.6 0034 ...
         self.fms.press_lsk("L", 1)
         self.assertEqual(snaps[-1].vor1, "115.30")
 
+    def test_lat_rev_closest_airports_diversion_tmpy_erase_and_insert(self) -> None:
+        # Build KJFK -> BETTE -> MALOT -> EGLL
+        self._type("KJFK/EGLL")
+        self.fms.press_lsk("R", 1)
+        self.fms.key_page("F-PLN")
+        self._type("BETTE")
+        self.fms.press_lsk("L", 1)
+        self._type("MALOT")
+        self.fms.press_lsk("L", 2)
+        self.fms.press_lsk("R", 6)  # INSERT*
+
+        # Open LAT REV on BETTE (L2) -> L2 (<CLOSEST APTS)
+        self.fms.press_lsk("L", 2)
+        self.assertEqual(self.fms.page, "LAT_REV")
+        self.fms.press_lsk("L", 2)
+        self.assertEqual(self.fms.page, "CLOSEST_APTS")
+        self.assertGreaterEqual(len(self.fms._closest_apts), 2)
+        # Nearest seed airports to BETTE (40.58N, 72.95W) should be KJFK then KBOS
+        self.assertEqual(self.fms._closest_apts[0][0].icao, "KJFK")
+        self.assertEqual(self.fms._closest_apts[1][0].icao, "KBOS")
+
+        # Pick L2 (KBOS) -> enters TMPY F-PLN with KBOS as new destination, truncating MALOT/EGLL
+        self.fms.press_lsk("L", 2)
+        self.assertEqual(self.fms.page, "F-PLN")
+        self.assertTrue(self.fms.is_tmpy)
+        self.assertEqual([l.ident for l in self.fms.tmpy_legs], ["KJFK", "BETTE", "KBOS"])
+        self.assertEqual(self.fms.get_nav_snapshot().destination, "KBOS")
+        # Original active plan is still untouched until INSERT*
+        self.assertEqual(self.fms.destination, "EGLL")
+        self.assertEqual([l.ident for l in self.fms.legs], ["KJFK", "BETTE", "MALOT", "EGLL"])
+
+        # ERASE restores original route & destination
+        self.fms.press_lsk("L", 6)
+        self.assertFalse(self.fms.is_tmpy)
+        self.assertEqual(self.fms.destination, "EGLL")
+        self.assertEqual(self.fms.get_nav_snapshot().destination, "EGLL")
+
+        # Repeat and commit with INSERT*
+        self.fms.press_lsk("L", 2)  # LAT REV BETTE
+        self.fms.press_lsk("L", 2)  # CLOSEST APTS
+        self.fms.press_lsk("L", 2)  # KBOS
+        self.fms.press_lsk("R", 6)  # INSERT*
+        self.assertFalse(self.fms.is_tmpy)
+        self.assertEqual(self.fms.destination, "KBOS")
+        self.assertEqual([l.ident for l in self.fms.legs], ["KJFK", "BETTE", "KBOS"])
+
 
 if __name__ == "__main__":
     unittest.main()
