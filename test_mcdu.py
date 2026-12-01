@@ -9,6 +9,7 @@ from pathlib import Path
 from fms import FmsState, NavSnapshot
 from navdb import NavDatabase, great_circle_nm, initial_bearing_deg
 from nd_ui import latlon_to_en_nm, rotate_en_for_heading
+from simbrief_parser import parse_coord_pair
 
 
 class TestMcdu(unittest.TestCase):
@@ -270,6 +271,126 @@ LEMD       W00333.6 0034 ...  24
         self.assertEqual(snaps[-1].scroll_offset, 0)
         self.fms.key_scroll(1)
         self.assertEqual(snaps[-1].scroll_offset, 1)
+
+        # Scrolling should reach all the way to the destination leg (index 5)
+        for _ in range(10):
+            self.fms.key_scroll(1)
+        self.assertEqual(self.fms.scroll_offset, len(self.fms.legs) - 1)
+
+        # Antimeridian wrap: 179E to 179W is 2 deg east (~120 NM at equator), not -358 deg
+        east_wrap, _ = latlon_to_en_nm(0.0, 179.0, 0.0, -179.0)
+        self.assertAlmostEqual(east_wrap, 120.0, places=3)
+
+    def test_scroll_preserved_when_adding_waypoints_via_lat_rev_and_inline(self) -> None:
+        self._type("KJFK/EGLL")
+        self.fms.press_lsk("R", 1)
+        self.fms.key_page("F-PLN")
+        for w in ("BETTE", "ACK", "TUSKY", "YQX", "DOTTY"):
+            self._type(w)
+            self.fms.press_lsk("L", 1)
+        self.fms.press_lsk("R", 6)  # INSERT*
+
+        # Scroll down near the end (legs: KJFK, DOTTY, YQX, TUSKY, ACK, BETTE, EGLL)
+        for _ in range(4):
+            self.fms.key_scroll(1)
+        self.assertEqual(self.fms.scroll_offset, 4)
+
+        # Open LAT REV on L2 (BETTE, index 5) and add MALOT via NEXT WPT (R2)
+        self.fms.press_lsk("L", 2)
+        self.assertEqual(self.fms.page, "LAT_REV")
+        self._type("MALOT")
+        self.fms.press_lsk("R", 2)
+        self.assertEqual(self.fms.page, "F-PLN")
+        # Must NOT jump back to 0; newly inserted MALOT (index 6) stays visible
+        self.assertEqual(self.fms.scroll_offset, 4)
+        self.assertEqual(self.fms.tmpy_legs[6].ident, "MALOT")
+
+        # Adding another waypoint inline at bottom visible row (L4 = index 7? wait L3=MALOT index 6)
+        # Scroll so MALOT is on L4 (scroll_offset = 3), insert DOGAL on L4 -> view nudges to 4
+        self.fms.key_scroll(-1)
+        self.assertEqual(self.fms.scroll_offset, 3)
+        self._type("DOGAL")
+        self.fms.press_lsk("L", 4)  # insert after index 6 -> index 7
+        self.assertEqual(self.fms.scroll_offset, 4)
+        self.assertEqual(self.fms.tmpy_legs[7].ident, "DOGAL")
+
+    def test_duplicate_ident_simbrief_and_full_filed_plan_persistence(self) -> None:
+        # Add a California PRADO before the Spanish PRADO to reproduce the real DB order
+        self.db.add_waypoint("PRADO", "FIX", 33.923169, -117.783806)
+        self.db.add_waypoint("PRADO", "FIX", 40.147488, -2.010343)
+
+        ofp = """
+VALENCIA    N3929.4      ...
+LEVC       W00028.9 0000 ...
+
+N733                         190   298
+PRADO       N4008.9 0006 ...
+PRADO      W00200.6 0016 ...
+
+PRADO3D
+ADOLFO SUAR N4028.3 0008 ...
+LEMD       W00333.6 0034 ...
+"""
+        self.assertTrue(self.fms.import_simbrief_text(ofp))
+        prado_leg = self.fms.legs[1]
+        self.assertEqual(prado_leg.ident, "PRADO")
+        self.assertAlmostEqual(prado_leg.waypoint.lat, 40.147488, places=2)
+        self.assertAlmostEqual(prado_leg.waypoint.lon, -2.010343, places=2)
+        self.assertLess(self.fms.total_distance_nm(), 300.0)
+
+        # Add departure runway, constraint, and overfly, then file & reload
+        # Status message "AOC ACT F-PLN UPLINK" is in scratchpad; L1 should ignore it and open LAT_REV
+        self.fms.press_lsk("L", 1)
+        self.assertEqual(self.fms.page, "LAT_REV")
+        self.fms.press_lsk("L", 1)  # DEPARTURE
+        self.fms.press_lsk("L", 1)  # first runway
+        self._type("240/FL150")
+        self.fms.press_lsk("R", 3)  # PRADO (index 2)
+        self.fms.key_char("Δ")
+        self.fms.press_lsk("L", 3)  # PRADO overfly
+        self.fms.press_lsk("R", 6)  # INSERT*
+        self.fms.press_lsk("L", 6)  # FILE
+
+        fms2 = FmsState(self.db)
+        self.assertTrue(fms2.load_filed_plan(self.fms.last_filed_id))
+        self.assertEqual(fms2.dep_runway, self.fms.dep_runway)
+        self.assertEqual(fms2.legs[2].via, "N733")
+        self.assertEqual(fms2.legs[2].spd_kt, 240)
+        self.assertEqual(fms2.legs[2].alt_ft, 15000)
+        self.assertTrue(fms2.legs[2].overfly)
+        self.assertAlmostEqual(fms2.legs[2].waypoint.lon, -2.010343, places=2)
+
+    def test_discontinuity_distance_runway_clr_dir_tmpy_and_dms_bounds(self) -> None:
+        self._type("KJFK/EGLL")
+        self.fms.press_lsk("R", 1)
+        self.fms.key_page("F-PLN")
+        self.fms.press_lsk("L", 1)  # LAT REV KJFK
+        self.fms.press_lsk("L", 1)  # DEPARTURE
+        self.fms.press_lsk("L", 1)  # 04L
+        # Inserting after origin (L1) places BETTE after the departure runway, not before it
+        self._type("BETTE")
+        self.fms.press_lsk("L", 1)
+        self.assertEqual([l.ident for l in self.fms.tmpy_legs], ["KJFK", "KJFK04L", "BETTE", "EGLL"])
+
+        # DIR TO is blocked while TMPY F-PLN is active
+        self.fms.key_page("DIR")
+        self.fms.press_lsk("L", 2)
+        self.assertEqual(self.fms.scratchpad, "TMPY F-PLN ACTIVE")
+
+        # Commit, then CLR departure runway clears dep_runway and breaks distance across discontinuity
+        self.fms.key_page("F-PLN")
+        self.fms.press_lsk("R", 6)  # INSERT*
+        connected_dist = self.fms.total_distance_nm()
+        self.fms.key_clr()  # clears "TMPY F-PLN ACTIVE"
+        self.fms.key_clr()  # enters "CLR"
+        self.fms.press_lsk("L", 2)  # CLR KJFK04L -> inserts discontinuity between KJFK and BETTE
+        self.fms.press_lsk("R", 6)  # INSERT*
+        self.assertEqual(self.fms.dep_runway, "")
+        self.assertLess(self.fms.total_distance_nm(), connected_dist)
+
+        # Invalid DMS minutes (>=60) rejected
+        self.assertIsNone(parse_coord_pair("N4065.0/W00210.0"))
+        self.assertIsNone(parse_coord_pair("N9510.0/W00210.0"))
 
 
 if __name__ == "__main__":

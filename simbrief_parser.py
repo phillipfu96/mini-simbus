@@ -54,7 +54,11 @@ def parse_coord_pair(text: str) -> Optional[tuple[float, float]]:
         hem, deg, mins = m_lat.group(1), int(m_lat.group(2)), float(m_lat.group(3))
     else:
         deg, mins, hem = int(m_lat.group(4)), float(m_lat.group(5)), m_lat.group(6)
+    if deg > 90 or mins >= 60.0:
+        return None
     lat = deg + mins / 60.0
+    if lat > 90.0:
+        return None
     if hem == "S":
         lat = -lat
 
@@ -62,7 +66,11 @@ def parse_coord_pair(text: str) -> Optional[tuple[float, float]]:
         hem, deg, mins = m_lon.group(1), int(m_lon.group(2)), float(m_lon.group(3))
     else:
         deg, mins, hem = int(m_lon.group(4)), float(m_lon.group(5)), m_lon.group(6)
+    if deg > 180 or mins >= 60.0:
+        return None
     lon = deg + mins / 60.0
+    if lon > 180.0:
+        return None
     if hem == "W":
         lon = -lon
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import gzip
 import io
-import sqlite3
 import urllib.request
 from pathlib import Path
 
@@ -32,11 +31,13 @@ def import_worldwide(db_path: str | Path = "mcdu_nav.db") -> tuple[int, int]:
     airport_rows = _fetch_csv(AIRPORTS_URL)
     airports_to_insert: list[tuple[str, str, float, float, int, str]] = []
     seen_icao: set[str] = set()
+    ident_to_icao: dict[str, str] = {}
 
     for r in airport_rows:
         if r.get("type") == "closed":
             continue
-        code = (r.get("icao_code") or r.get("ident") or "").strip().upper()
+        raw_ident = (r.get("ident") or "").strip().upper()
+        code = (r.get("icao_code") or raw_ident).strip().upper()
         if not code or len(code) > 6 or code in seen_icao:
             continue
         try:
@@ -50,6 +51,8 @@ def import_worldwide(db_path: str | Path = "mcdu_nav.db") -> tuple[int, int]:
             elev = 0
         name = (r.get("name") or code).strip().upper()[:40]
         seen_icao.add(code)
+        if raw_ident:
+            ident_to_icao[raw_ident] = code
         airports_to_insert.append((code, name, lat, lon, elev, ""))
 
     cur.executemany(
@@ -95,7 +98,8 @@ def import_worldwide(db_path: str | Path = "mcdu_nav.db") -> tuple[int, int]:
     for r in runway_rows:
         if r.get("closed") == "1":
             continue
-        icao = (r.get("airport_ident") or "").strip().upper()
+        raw_icao = (r.get("airport_ident") or "").strip().upper()
+        icao = ident_to_icao.get(raw_icao, raw_icao)
         if not icao:
             continue
         for key in ("le_ident", "he_ident"):

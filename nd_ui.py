@@ -15,7 +15,7 @@ from tkinter import font as tkfont
 from typing import Optional
 
 from fms import AMBER, CYAN, DIM, GREEN, MAGENTA, WHITE, FmsState, FplnLeg, NavSnapshot
-from navdb import great_circle_nm, initial_bearing_deg
+from navdb import initial_bearing_deg
 
 ND_BG = "#040609"
 ND_RING = "#334155"
@@ -32,7 +32,8 @@ MODES = ("ARC", "NAV", "PLAN")
 def latlon_to_en_nm(ref_lat: float, ref_lon: float, lat: float, lon: float) -> tuple[float, float]:
     """Convert (lat, lon) to local East/North offsets in nautical miles relative to (ref_lat, ref_lon)."""
     d_north = (lat - ref_lat) * 60.0
-    d_east = (lon - ref_lon) * 60.0 * math.cos(math.radians(ref_lat))
+    d_lon = ((lon - ref_lon + 180.0) % 360.0) - 180.0
+    d_east = d_lon * 60.0 * math.cos(math.radians(ref_lat))
     return d_east, d_north
 
 
@@ -172,6 +173,23 @@ class NavDisplayFrame(tk.Frame):
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
+    def _active_from_to_indices(self) -> tuple[Optional[int], Optional[int]]:
+        """Return (from_idx, to_idx) into snapshot.active_legs aligned with MCDU active_leg_idx."""
+        legs = self.snapshot.active_legs
+        valid_idxs = [i for i, l in enumerate(legs) if not l.is_discontinuity and l.waypoint is not None]
+        if not valid_idxs:
+            return None, None
+        act_idx = min(self.snapshot.active_leg_idx, len(legs) - 1)
+        if act_idx == 0:
+            from_idx = valid_idxs[0]
+            to_idx = next((i for i in valid_idxs if i > from_idx), None)
+            return from_idx, to_idx
+        # After DIR TO (active_leg_idx > 0), active_leg_idx is the TO waypoint
+        to_idx = act_idx if act_idx in valid_idxs else next((i for i in valid_idxs if i >= act_idx), valid_idxs[-1])
+        prev_valid = [i for i in valid_idxs if i < to_idx]
+        from_idx = prev_valid[-1] if prev_valid else to_idx
+        return from_idx, to_idx
+
     def _reference_frame(self) -> tuple[Optional[float], Optional[float], float]:
         """Return (center_lat, center_lon, map_up_heading_deg)."""
         snap = self.snapshot
@@ -185,21 +203,16 @@ class NavDisplayFrame(tk.Frame):
             focus = legs[idx] if (0 <= idx < len(legs) and not legs[idx].is_discontinuity and legs[idx].waypoint) else valid[0]
             return focus.waypoint.lat, focus.waypoint.lon, 0.0  # North-up
 
-        # ARC / NAV: center on active leg origin (or first valid waypoint), track-up toward next leg
-        act_idx = min(snap.active_leg_idx, len(snap.active_legs) - 1) if snap.active_legs else 0
-        ac_leg = snap.active_legs[act_idx] if snap.active_legs else valid[0]
-        if ac_leg.is_discontinuity or ac_leg.waypoint is None:
-            ac_leg = valid[0]
-
-        next_leg = None
-        for l in snap.active_legs[act_idx + 1 :]:
-            if not l.is_discontinuity and l.waypoint is not None:
-                next_leg = l
-                break
+        # ARC / NAV: center on FROM leg, track-up toward TO leg
+        from_idx, to_idx = self._active_from_to_indices()
+        if from_idx is None:
+            return valid[0].waypoint.lat, valid[0].waypoint.lon, 0.0
+        ac_leg = snap.active_legs[from_idx]
+        next_leg = snap.active_legs[to_idx] if to_idx is not None else None
 
         hdg = (
             float(initial_bearing_deg(ac_leg.waypoint.lat, ac_leg.waypoint.lon, next_leg.waypoint.lat, next_leg.waypoint.lon))
-            if next_leg and next_leg.waypoint
+            if next_leg and next_leg.waypoint and ac_leg.waypoint and to_idx != from_idx
             else 0.0
         )
         return ac_leg.waypoint.lat, ac_leg.waypoint.lon, hdg
@@ -311,6 +324,7 @@ class NavDisplayFrame(tk.Frame):
                 c.create_line(p1[0], p1[1], p2[0], p2[1], fill=line_color, width=2, dash=dash)
 
         # Draw waypoint markers & labels
+        _, to_idx = self._active_from_to_indices()
         for idx, (leg, pt) in enumerate(zip(legs, pts)):
             if pt is None or leg.waypoint is None:
                 continue
@@ -318,7 +332,7 @@ class NavDisplayFrame(tk.Frame):
             if not (-30 <= x <= self.size + 30 and -30 <= y <= self.size + 30):
                 continue
 
-            is_to = (not is_tmpy) and (idx == self.snapshot.active_leg_idx + 1)
+            is_to = (not is_tmpy) and (to_idx is not None) and (idx == to_idx)
             w_col = AMBER if is_tmpy else (WHITE if is_to else GREEN)
 
             if leg.waypoint.kind == "APT":

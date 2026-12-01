@@ -239,7 +239,7 @@ class McduApp(tk.Tk):
     def _bind_keyboard(self) -> None:
         self.bind_all("<Key>", self._on_key_press)
         self.bind_all("<BackSpace>", self._on_backspace)
-        self.bind_all("<Escape>", lambda e: self._on_escape())
+        self.bind_all("<Escape>", self._on_escape)
         self.bind_all("<Up>", lambda e: None if isinstance(e.widget, tk.Text) else self._on_fn("UP"))
         self.bind_all("<Down>", lambda e: None if isinstance(e.widget, tk.Text) else self._on_fn("DOWN"))
 
@@ -249,9 +249,15 @@ class McduApp(tk.Tk):
         self._on_fn("CLR")
         return "break"
 
-    def _on_escape(self) -> None:
+    def _on_escape(self, event: tk.Event) -> str | None:
+        top = event.widget.winfo_toplevel()
+        if top is not self:
+            top.destroy()
+            self.focus_force()
+            return "break"
         self.fms.key_clear_scratchpad()
         self.refresh()
+        return "break"
 
     def _on_key_press(self, event: tk.Event) -> str | None:
         if isinstance(event.widget, tk.Text):

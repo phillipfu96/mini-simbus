@@ -8,6 +8,7 @@ temporary (yellow dashed) flight plans without coupling to the MCDU UI.
 from __future__ import annotations
 
 import copy
+import json
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -88,6 +89,7 @@ class FmsState:
         self.page: str = "INIT_A"
         self.scratchpad: str = ""
         self.scroll_offset: int = 0
+        self._fpln_scroll_offset: int = 0
 
         # INIT A / B fields
         self.origin: str = ""
@@ -193,14 +195,16 @@ class FmsState:
                 self.arr_runway = self.tmpy_arr_runway
                 self.tmpy_arr_runway = None
             self.active_leg_idx = min(self.active_leg_idx, max(0, len(self.legs) - 1))
-            self.scroll_offset = min(self.scroll_offset, max(0, len(self.legs) - 4))
+            self.scroll_offset = min(self.scroll_offset, max(0, len(self.legs) - 1))
+            self._fpln_scroll_offset = min(self._fpln_scroll_offset, max(0, len(self.legs) - 1))
             self._notify()
 
     def erase_tmpy(self) -> None:
         self.tmpy_legs = None
         self.tmpy_dep_runway = None
         self.tmpy_arr_runway = None
-        self.scroll_offset = min(self.scroll_offset, max(0, len(self.legs) - 4))
+        self.scroll_offset = min(self.scroll_offset, max(0, len(self.legs) - 1))
+        self._fpln_scroll_offset = min(self._fpln_scroll_offset, max(0, len(self.legs) - 1))
         self._notify()
 
     # ------------------------------------------------------------------
@@ -223,16 +227,35 @@ class FmsState:
     def key_clear_scratchpad(self) -> None:
         self.scratchpad = ""
 
+    def _max_fpln_scroll(self) -> int:
+        return max(0, len(self._display_legs()) - 1)
+
+    def _return_to_fpln(self) -> None:
+        self.page = "F-PLN"
+        self.scroll_offset = max(0, min(self._fpln_scroll_offset, self._max_fpln_scroll()))
+        self._fpln_scroll_offset = self.scroll_offset
+        self._notify()
+
     def key_page(self, page: str) -> None:
+        if self.page == "F-PLN" and page != "F-PLN":
+            self._fpln_scroll_offset = self.scroll_offset
+        old_scroll = self.scroll_offset
         self.page = page
-        self.scroll_offset = 0
+        if page == "F-PLN":
+            self.scroll_offset = max(0, min(self._fpln_scroll_offset, self._max_fpln_scroll()))
+            self._fpln_scroll_offset = self.scroll_offset
+        else:
+            self.scroll_offset = 0
+        if self.scroll_offset != old_scroll:
+            self._notify()
 
     def key_scroll(self, delta: int) -> None:
         if self.page == "F-PLN":
-            max_off = max(0, len(self._display_legs()) - 4)
+            max_off = self._max_fpln_scroll()
             new_off = max(0, min(max_off, self.scroll_offset + delta))
             if new_off != self.scroll_offset:
                 self.scroll_offset = new_off
+                self._fpln_scroll_offset = new_off
                 self._notify()
         elif self.page == "DATA_PLANS":
             plans = self.db.list_filed_plans(limit=50)
@@ -268,6 +291,9 @@ class FmsState:
             handler(side, row)
 
     def _consume_scratchpad(self) -> str:
+        if self.scratchpad in STATUS_MESSAGES:
+            self.scratchpad = ""
+            return ""
         val = self.scratchpad.strip().upper()
         self.scratchpad = ""
         return val
@@ -356,8 +382,33 @@ class FmsState:
                     for leg in self.legs[1:-1]
                     if not leg.is_discontinuity and not leg.is_runway and leg.waypoint is not None
                 ]
+                plan_payload = {
+                    "dep_runway": self.dep_runway,
+                    "arr_runway": self.arr_runway,
+                    "legs": [
+                        {
+                            "ident": leg.waypoint.ident if leg.waypoint else "",
+                            "kind": leg.waypoint.kind if leg.waypoint else "",
+                            "lat": leg.waypoint.lat if leg.waypoint else None,
+                            "lon": leg.waypoint.lon if leg.waypoint else None,
+                            "freq": leg.waypoint.freq if leg.waypoint else "",
+                            "alt_ft": leg.alt_ft,
+                            "spd_kt": leg.spd_kt,
+                            "via": leg.via,
+                            "is_discontinuity": leg.is_discontinuity,
+                            "is_runway": leg.is_runway,
+                            "overfly": leg.overfly,
+                        }
+                        for leg in self.legs
+                    ],
+                }
                 self.last_filed_id = self.db.file_flight_plan(
-                    self.flt_nbr, self.origin, self.destination, self.cruise_fl, enroute
+                    self.flt_nbr,
+                    self.origin,
+                    self.destination,
+                    self.cruise_fl,
+                    enroute,
+                    plan_json=json.dumps(plan_payload),
                 )
                 self.scratchpad = "F-PLN FILED"
                 return
@@ -387,16 +438,23 @@ class FmsState:
                 target_legs = self._ensure_tmpy()
                 if target_legs[leg_idx].is_discontinuity:
                     target_legs.pop(leg_idx)
-                    self.scroll_offset = min(self.scroll_offset, max(0, len(target_legs) - 4))
+                    self.scroll_offset = min(self.scroll_offset, max(0, len(target_legs) - 1))
+                    self._fpln_scroll_offset = self.scroll_offset
                     self._notify()
                     return
                 if 0 < leg_idx < len(target_legs) - 1:
-                    target_legs.pop(leg_idx)
+                    popped = target_legs.pop(leg_idx)
+                    if popped.is_runway:
+                        if popped.via == "DEP":
+                            self.tmpy_dep_runway = ""
+                        elif popped.via == "ARR":
+                            self.tmpy_arr_runway = ""
                     # Insert a discontinuity if removing an enroute fix between two legs
                     if leg_idx < len(target_legs) and not target_legs[leg_idx].is_discontinuity:
                         if not target_legs[leg_idx - 1].is_discontinuity:
                             target_legs.insert(leg_idx, FplnLeg(waypoint=None, is_discontinuity=True))
-                    self.scroll_offset = min(self.scroll_offset, max(0, len(target_legs) - 4))
+                    self.scroll_offset = min(self.scroll_offset, max(0, len(target_legs) - 1))
+                    self._fpln_scroll_offset = self.scroll_offset
                     self._notify()
                 else:
                     self.scratchpad = "NOT ALLOWED"
@@ -406,6 +464,7 @@ class FmsState:
                 # Open A320 LAT REV page for this leg (unless discontinuity)
                 if legs[leg_idx].is_discontinuity:
                     return
+                self._fpln_scroll_offset = self.scroll_offset
                 self.rev_leg_idx = leg_idx
                 self.scroll_offset = 0
                 self.page = "LAT_REV"
@@ -420,6 +479,7 @@ class FmsState:
                 return
             val = self._consume_scratchpad()
             if not val:
+                self._fpln_scroll_offset = self.scroll_offset
                 self.rev_leg_idx = leg_idx
                 self.page = "VERT_REV"
                 return
@@ -429,7 +489,7 @@ class FmsState:
     def _lsk_lat_rev(self, side: str, row: int) -> None:
         legs = self._display_legs()
         if self.rev_leg_idx >= len(legs):
-            self.key_page("F-PLN")
+            self._return_to_fpln()
             return
         leg = legs[self.rev_leg_idx]
         is_orig = self.rev_leg_idx == 0 and leg.waypoint is not None and leg.waypoint.ident == self.origin
@@ -440,7 +500,7 @@ class FmsState:
         )
 
         if side == "L" and row == 6:
-            self.key_page("F-PLN")
+            self._return_to_fpln()
             return
 
         if side == "L" and row == 1 and is_orig:
@@ -458,12 +518,12 @@ class FmsState:
             if not val:
                 return
             if self._insert_waypoint_spec(val, self.rev_leg_idx):
-                self.key_page("F-PLN")
+                self._return_to_fpln()
             return
 
     def _lsk_departure(self, side: str, row: int) -> None:
         if side == "L" and row == 6:
-            self.key_page("F-PLN")
+            self._return_to_fpln()
             return
         if side == "L" and 1 <= row <= 4:
             rwys = self._current_proc_runways()
@@ -480,12 +540,11 @@ class FmsState:
                         target[1] = FplnLeg(waypoint=rwy_wpt, alt_ft=apt.elevation_ft, via="DEP", is_runway=True)
                     else:
                         target.insert(1, FplnLeg(waypoint=rwy_wpt, alt_ft=apt.elevation_ft, via="DEP", is_runway=True))
-                self._notify()
-                self.key_page("F-PLN")
+                self._return_to_fpln()
 
     def _lsk_arrival(self, side: str, row: int) -> None:
         if side == "L" and row == 6:
-            self.key_page("F-PLN")
+            self._return_to_fpln()
             return
         if side == "L" and 1 <= row <= 4:
             rwys = self._current_proc_runways()
@@ -505,12 +564,11 @@ class FmsState:
                             len(target) - 1,
                             FplnLeg(waypoint=rwy_wpt, alt_ft=apt.elevation_ft, via="ARR", is_runway=True),
                         )
-                self._notify()
-                self.key_page("F-PLN")
+                self._return_to_fpln()
 
     def _lsk_vert_rev(self, side: str, row: int) -> None:
         if side == "L" and row == 6:
-            self.key_page("F-PLN")
+            self._return_to_fpln()
             return
         val = self._consume_scratchpad()
         if not val:
@@ -534,6 +592,9 @@ class FmsState:
     def _lsk_dir(self, side: str, row: int) -> None:
         if side != "L":
             return
+        if self.is_tmpy:
+            self.scratchpad = "TMPY F-PLN ACTIVE"
+            return
         if row == 1:
             val = self._consume_scratchpad()
             if not val:
@@ -542,15 +603,22 @@ class FmsState:
                 if leg.waypoint and leg.waypoint.ident == val:
                     self.active_leg_idx = i
                     self._notify()
-                    self.page = "F-PLN"
+                    self._return_to_fpln()
                     return
-            wpt = self.db.get_waypoint(val)
+            ref_lat, ref_lon = None, None
+            if self.legs:
+                idx = min(self.active_leg_idx, len(self.legs) - 1)
+                for j in range(idx, -1, -1):
+                    if not self.legs[j].is_discontinuity and self.legs[j].waypoint is not None:
+                        ref_lat, ref_lon = self.legs[j].waypoint.lat, self.legs[j].waypoint.lon
+                        break
+            wpt = self.db.get_waypoint(val, ref_lat=ref_lat, ref_lon=ref_lon)
             if not wpt:
                 self.scratchpad = "NOT IN DATABASE"
                 return
             self.legs.insert(self.active_leg_idx, FplnLeg(waypoint=wpt, alt_ft=self.cruise_fl * 100, spd_kt=290))
             self._notify()
-            self.page = "F-PLN"
+            self._return_to_fpln()
             return
         if 2 <= row <= 5:
             upcoming = [
@@ -561,7 +629,7 @@ class FmsState:
             if pick < len(upcoming):
                 self.active_leg_idx = upcoming[pick]
                 self._notify()
-                self.page = "F-PLN"
+                self._return_to_fpln()
 
     def _lsk_prog(self, side: str, row: int) -> None:
         if side == "L" and row == 1:
@@ -685,13 +753,26 @@ class FmsState:
             self.scratchpad = "NOT IN DATABASE"
             return False
         target = self._ensure_tmpy()
-        # Insert after `after_idx`, but never after the destination airport
-        insert_at = min(len(target) - 1, after_idx + 1) if target else 0
+        # Insert after `after_idx`, after any departure runway on origin, and never after destination
+        if after_idx == 0 and len(target) > 1 and target[1].is_runway and target[1].via == "DEP":
+            insert_at = min(len(target) - 1, 2)
+        else:
+            insert_at = min(len(target) - 1, after_idx + 1) if target else 0
         # If the next slot was a discontinuity, replace it cleanly
         if insert_at < len(target) and target[insert_at].is_discontinuity:
             target[insert_at] = FplnLeg(waypoint=wpt, alt_ft=self.cruise_fl * 100, spd_kt=290, via=via)
         else:
             target.insert(insert_at, FplnLeg(waypoint=wpt, alt_ft=self.cruise_fl * 100, spd_kt=290, via=via))
+        # Keep the newly inserted waypoint in view without jumping back to the top
+        base_scroll = self.scroll_offset if self.page == "F-PLN" else self._fpln_scroll_offset
+        if insert_at < base_scroll:
+            base_scroll = insert_at
+        elif insert_at >= base_scroll + 4:
+            base_scroll = insert_at - 3
+        base_scroll = max(0, min(base_scroll, max(0, len(target) - 1)))
+        self._fpln_scroll_offset = base_scroll
+        if self.page == "F-PLN":
+            self.scroll_offset = base_scroll
         self._notify()
         return True
 
@@ -737,6 +818,7 @@ class FmsState:
         ]
         self.active_leg_idx = 0
         self.scroll_offset = 0
+        self._fpln_scroll_offset = 0
 
     def import_simbrief_text(self, text: str) -> bool:
         """Parse a SimBrief OFP navlog, store any missing fixes in DB, and load the route."""
@@ -767,8 +849,8 @@ class FmsState:
             FplnLeg(waypoint=Waypoint(apt_o.icao, "APT", apt_o.lat, apt_o.lon), alt_ft=apt_o.elevation_ft, via="ORIG")
         ]
         for pl in parsed.legs[1:-1]:
-            wpt = self.db.get_waypoint(pl.ident)
-            if not wpt:
+            wpt = self.db.get_waypoint(pl.ident, ref_lat=pl.lat, ref_lon=pl.lon)
+            if not wpt or great_circle_nm(pl.lat, pl.lon, wpt.lat, wpt.lon) > 5.0:
                 wpt = self.db.add_waypoint(pl.ident, "FIX", pl.lat, pl.lon)
             new_legs.append(
                 FplnLeg(
@@ -785,6 +867,7 @@ class FmsState:
         self.legs = new_legs
         self.active_leg_idx = 0
         self.scroll_offset = 0
+        self._fpln_scroll_offset = 0
         self.page = "F-PLN"
         self.scratchpad = "AOC ACT F-PLN UPLINK"
         self._notify()
@@ -804,24 +887,67 @@ class FmsState:
         self.dep_runway = ""
         self.arr_runway = ""
         self.tmpy_legs = None
+        self.tmpy_dep_runway = None
+        self.tmpy_arr_runway = None
         self.cruise_fl = plan.cruise_fl
         self._rebuild_endpoints(apt_o, apt_d)
-        for ident in plan.route_str.split():
-            wpt = self.db.get_waypoint(ident)
-            if wpt:
-                self.legs.insert(
-                    len(self.legs) - 1,
-                    FplnLeg(waypoint=wpt, alt_ft=self.cruise_fl * 100, spd_kt=290),
-                )
+
+        loaded_from_json = False
+        if plan.plan_json:
+            try:
+                data = json.loads(plan.plan_json)
+                raw_legs = data.get("legs") or []
+                restored: list[FplnLeg] = []
+                for item in raw_legs:
+                    if item.get("is_discontinuity"):
+                        restored.append(FplnLeg(waypoint=None, is_discontinuity=True))
+                    elif item.get("ident") and item.get("lat") is not None and item.get("lon") is not None:
+                        wpt = Waypoint(
+                            ident=item["ident"],
+                            kind=item.get("kind") or "FIX",
+                            lat=float(item["lat"]),
+                            lon=float(item["lon"]),
+                            freq=item.get("freq") or "",
+                        )
+                        restored.append(
+                            FplnLeg(
+                                waypoint=wpt,
+                                alt_ft=item.get("alt_ft"),
+                                spd_kt=item.get("spd_kt"),
+                                via=item.get("via") or "DCT",
+                                is_runway=bool(item.get("is_runway", False)),
+                                overfly=bool(item.get("overfly", False)),
+                            )
+                        )
+                if len(restored) >= 2:
+                    self.legs = restored
+                    self.dep_runway = data.get("dep_runway") or ""
+                    self.arr_runway = data.get("arr_runway") or ""
+                    loaded_from_json = True
+            except (ValueError, TypeError, KeyError):
+                loaded_from_json = False
+
+        if not loaded_from_json:
+            ref_lat, ref_lon = apt_o.lat, apt_o.lon
+            for ident in plan.route_str.split():
+                wpt = self.db.get_waypoint(ident, ref_lat=ref_lat, ref_lon=ref_lon)
+                if wpt:
+                    self.legs.insert(
+                        len(self.legs) - 1,
+                        FplnLeg(waypoint=wpt, alt_ft=self.cruise_fl * 100, spd_kt=290),
+                    )
+                    ref_lat, ref_lon = wpt.lat, wpt.lon
         self._notify()
         return True
 
     def total_distance_nm(self) -> float:
-        legs = [l for l in self._display_legs() if not l.is_discontinuity and l.waypoint is not None]
+        legs = self._display_legs()
         if len(legs) < 2:
             return 0.0
         total = 0.0
         for a, b in zip(legs, legs[1:]):
+            if a.is_discontinuity or b.is_discontinuity or a.waypoint is None or b.waypoint is None:
+                continue
             total += great_circle_nm(a.waypoint.lat, a.waypoint.lon, b.waypoint.lat, b.waypoint.lon)
         return total
 
@@ -848,7 +974,7 @@ class FmsState:
         return renderers.get(self.page, self._render_data)()
 
     def _scratch_line(self) -> McduLine:
-        color = AMBER if self.scratchpad in ("NOT IN DATABASE", "FORMAT ERROR", "NO F-PLN", "NOT ALLOWED", "INVALID OFP") else WHITE
+        color = AMBER if self.scratchpad in ("NOT IN DATABASE", "FORMAT ERROR", "NO F-PLN", "NOT ALLOWED", "INVALID OFP", "TMPY F-PLN ACTIVE") else WHITE
         if self.scratchpad in ("F-PLN FILED", "WPT STORED", "AOC ACT F-PLN UPLINK"):
             color = GREEN
         return McduLine(left=self.scratchpad, left_color=color)
@@ -901,16 +1027,19 @@ class FmsState:
                     )
                     continue
 
-                prev_wpt = None
-                for j in range(idx - 1, -1, -1):
-                    if not legs[j].is_discontinuity and legs[j].waypoint is not None:
-                        prev_wpt = legs[j].waypoint
-                        break
+                prev_leg = legs[idx - 1] if idx > 0 else None
+                prev_wpt = (
+                    prev_leg.waypoint
+                    if prev_leg is not None and not prev_leg.is_discontinuity and prev_leg.waypoint is not None
+                    else None
+                )
 
                 if prev_wpt and leg.waypoint:
                     dist = great_circle_nm(prev_wpt.lat, prev_wpt.lon, leg.waypoint.lat, leg.waypoint.lon)
                     brg = initial_bearing_deg(prev_wpt.lat, prev_wpt.lon, leg.waypoint.lat, leg.waypoint.lon)
                     lbl = McduLine(left=f" {leg.via} {brg:03d}°", right=f"{dist:4.0f}NM ", small=True, left_color=DIM, right_color=DIM)
+                elif prev_leg is not None and prev_leg.is_discontinuity:
+                    lbl = McduLine(left=f" {leg.via} ---°", right="----NM ", small=True, left_color=DIM, right_color=DIM)
                 else:
                     lbl = McduLine(left=" ORIG", small=True, left_color=DIM)
 

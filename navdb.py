@@ -39,6 +39,7 @@ class FiledFlightPlan:
     cruise_fl: int
     route_str: str
     created_at: str
+    plan_json: str = ""
 
 
 SEED_AIRPORTS: list[tuple[str, str, float, float, int, str]] = [
@@ -121,7 +122,15 @@ class NavDatabase:
         self.conn.row_factory = sqlite3.Row
         self._init_schema()
         self._migrate_waypoints_if_needed()
+        self._migrate_filed_plans_if_needed()
         self._seed_if_empty()
+
+    def _migrate_filed_plans_if_needed(self) -> None:
+        """Add plan_json column to legacy filed_plans tables if missing."""
+        cols = [r["name"] for r in self.conn.execute("PRAGMA table_info(filed_plans)").fetchall()]
+        if "plan_json" not in cols:
+            self.conn.execute("ALTER TABLE filed_plans ADD COLUMN plan_json TEXT NOT NULL DEFAULT ''")
+            self.conn.commit()
 
     def _migrate_waypoints_if_needed(self) -> None:
         """Upgrade legacy single-ident-PK waypoints table to multi-ident table."""
@@ -181,6 +190,7 @@ class NavDatabase:
                 destination TEXT NOT NULL,
                 cruise_fl INTEGER NOT NULL,
                 route_str TEXT NOT NULL,
+                plan_json TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
             """
@@ -272,15 +282,21 @@ class NavDatabase:
         return self.get_waypoint(code, ref_lat=lat, ref_lon=lon)  # type: ignore[return-value]
 
     def file_flight_plan(
-        self, callsign: str, origin: str, destination: str, cruise_fl: int, waypoints: list[str]
+        self,
+        callsign: str,
+        origin: str,
+        destination: str,
+        cruise_fl: int,
+        waypoints: list[str],
+        plan_json: str = "",
     ) -> int:
         route_str = " ".join(w.strip().upper() for w in waypoints if w.strip())
         cur = self.conn.execute(
             """
-            INSERT INTO filed_plans (callsign, origin, destination, cruise_fl, route_str)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO filed_plans (callsign, origin, destination, cruise_fl, route_str, plan_json)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (callsign.strip().upper(), origin.strip().upper(), destination.strip().upper(), cruise_fl, route_str),
+            (callsign.strip().upper(), origin.strip().upper(), destination.strip().upper(), cruise_fl, route_str, plan_json),
         )
         self.conn.commit()
         return int(cur.lastrowid)
@@ -298,6 +314,7 @@ class NavDatabase:
                 cruise_fl=r["cruise_fl"],
                 route_str=r["route_str"],
                 created_at=r["created_at"],
+                plan_json=r["plan_json"] if "plan_json" in r.keys() else "",
             )
             for r in rows
         ]
@@ -314,6 +331,7 @@ class NavDatabase:
             cruise_fl=r["cruise_fl"],
             route_str=r["route_str"],
             created_at=r["created_at"],
+            plan_json=r["plan_json"] if "plan_json" in r.keys() else "",
         )
 
     def delete_filed_plan(self, plan_id: int) -> None:
