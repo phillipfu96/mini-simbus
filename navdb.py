@@ -118,7 +118,7 @@ class NavDatabase:
 
     def __init__(self, db_path: str | Path = "mcdu_nav.db") -> None:
         self.db_path = Path(db_path)
-        self.conn = sqlite3.connect(self.db_path)
+        self.conn = sqlite3.connect(self.db_path, timeout=15.0)
         self.conn.row_factory = sqlite3.Row
         self._init_schema()
         self._migrate_waypoints_if_needed()
@@ -160,6 +160,23 @@ class NavDatabase:
         self.conn.commit()
 
     def _init_schema(self) -> None:
+        existing_tables = {
+            r[0]
+            for r in self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        existing_indexes = {
+            r[0]
+            for r in self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            ).fetchall()
+        }
+        needed_tables = {"airports", "waypoints", "filed_plans"}
+        needed_indexes = {"idx_airports_lat_lon", "idx_waypoints_ident", "idx_waypoints_kind_lat_lon"}
+        if needed_tables.issubset(existing_tables) and needed_indexes.issubset(existing_indexes):
+            return
+
         cur = self.conn.cursor()
         cur.executescript(
             """
@@ -201,19 +218,23 @@ class NavDatabase:
 
     def _seed_if_empty(self) -> None:
         cur = self.conn.cursor()
+        changed = False
         apt_count = cur.execute("SELECT COUNT(*) FROM airports").fetchone()[0]
         if apt_count == 0:
             cur.executemany(
                 "INSERT INTO airports (icao, name, lat, lon, elevation_ft, runways) VALUES (?, ?, ?, ?, ?, ?)",
                 SEED_AIRPORTS,
             )
+            changed = True
         wpt_count = cur.execute("SELECT COUNT(*) FROM waypoints").fetchone()[0]
         if wpt_count == 0:
             cur.executemany(
                 "INSERT INTO waypoints (ident, kind, lat, lon, freq) VALUES (?, ?, ?, ?, ?)",
                 SEED_WAYPOINTS,
             )
-        self.conn.commit()
+            changed = True
+        if changed:
+            self.conn.commit()
 
     def close(self) -> None:
         self.conn.close()

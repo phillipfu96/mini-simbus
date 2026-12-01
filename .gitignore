@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 mcdu_nav.db
+build/
+dist/
+*.spec
