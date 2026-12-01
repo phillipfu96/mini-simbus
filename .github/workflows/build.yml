@@ -1,0 +1,69 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run unit tests
+        run: python -m unittest test_mcdu.py -v
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build worldwide navigation database
+        run: python import_navdata.py
+
+      - name: Build standalone A320_MCDU.exe
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name A320_MCDU --add-data "mcdu_nav.db;." main.py
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: A320_MCDU-windows
+          path: dist/A320_MCDU.exe
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $tag = $env:GITHUB_REF_NAME
+            $title = "$tag - A320 MCDU + ND Simulator"
+            $notes = "Automated Windows release build for $tag (includes worldwide navigation database)."
+          } else {
+            $tag = "latest"
+            $title = "Latest Build - A320 MCDU + ND Simulator"
+            $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+            $notes = "Automated Windows build from commit ``$shortSha`` (includes worldwide navigation database)."
+            git tag -f $tag
+            git push origin -f "refs/tags/$tag"
+          }
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/A320_MCDU.exe --clobber
+            gh release edit $tag --title $title --notes $notes --latest
+          } else {
+            gh release create $tag dist/A320_MCDU.exe --title $title --notes $notes --latest
+          }
