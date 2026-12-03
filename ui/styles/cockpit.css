@@ -1,0 +1,271 @@
+/* Mini-Simbus v2 — Pure 2D Airbus A320 Cockpit Stylesheet
+ * Strict SPEC §2 Palette & Direct-to-Cockpit 100vw x 100vh Viewport.
+ * Switch placement inside cockpit panels uses fixed SVG (x, y) coordinates ONLY.
+ */
+
+:root {
+  --ovhd-panel: #4d5b68;
+  --ovhd-subpanel: #3c4854;
+  --bezel-outer: #1e242b;
+  --chassis-dark: #11151a;
+  --du-screen: #05070a;
+
+  --arinc-green: #00ff41;
+  --arinc-cyan: #00e5ff;
+  --arinc-amber: #ffaa00;
+  --arinc-red: #ff2a2a;
+  --arinc-magenta: #ff44ff;
+  --arinc-white: #f0f4f8;
+  --arinc-dim: #8a99a8;
+
+  --font-tech: "JetBrains Mono", "Consolas", "Lucida Console", monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--chassis-dark);
+  color: var(--arinc-white);
+  font-family: var(--font-tech);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+#cockpit-root {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--chassis-dark);
+}
+
+/* Fixed 36px TopBar (SPEC §5) */
+#top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 36px;
+  background: #11151a;
+  border-bottom: 1px solid #2a333d;
+  white-space: nowrap;
+  overflow: hidden;
+  padding: 0 8px;
+  line-height: 35px;
+}
+
+.tb-group {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 10px;
+  padding-right: 10px;
+  border-right: 1px solid #252e38;
+  line-height: normal;
+}
+
+.tb-group:last-child {
+  border-right: none;
+  margin-right: 0;
+  padding-right: 0;
+}
+
+.tb-group-right {
+  float: right;
+  line-height: 35px;
+  border-right: none;
+  margin-right: 0;
+  padding-right: 0;
+}
+
+.tb-btn {
+  display: inline-block;
+  vertical-align: middle;
+  height: 24px;
+  line-height: 22px;
+  padding: 0 7px;
+  margin: 0 2px;
+  background: #1a2027;
+  color: #cfd8e3;
+  border: 1px solid #333e4b;
+  font-family: var(--font-tech);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.tb-btn:hover {
+  background: #252e38;
+  color: var(--arinc-white);
+  border-color: #4d5b68;
+}
+
+.tb-btn.active {
+  background: #243342;
+  color: var(--arinc-cyan);
+  border-color: var(--arinc-cyan);
+}
+
+.tb-btn-preset.active {
+  color: var(--arinc-green);
+  border-color: var(--arinc-green);
+  background: #14281d;
+}
+
+.tb-btn-fail {
+  position: relative;
+  padding-left: 16px;
+}
+
+.tb-fail-led {
+  position: absolute;
+  left: 5px;
+  top: 7px;
+  width: 6px;
+  height: 8px;
+  background: #2b333c;
+  border: 1px solid #444f5c;
+}
+
+.tb-btn-fail.active {
+  background: #331417;
+  color: #ffd6d6;
+  border-color: var(--arinc-red);
+}
+
+.tb-btn-fail.active .tb-fail-led {
+  background: var(--arinc-red);
+  border-color: #ff8080;
+  box-shadow: 0 0 5px var(--arinc-red);
+}
+
+.tb-badge {
+  display: inline-block;
+  vertical-align: middle;
+  height: 22px;
+  line-height: 20px;
+  padding: 0 7px;
+  margin-right: 4px;
+  background: #05070a;
+  border: 1px solid #2c3744;
+  color: var(--arinc-green);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.tb-badge.paused {
+  color: var(--arinc-amber);
+  border-color: var(--arinc-amber);
+}
+
+/* Main Cockpit Stage (100vw x calc(100vh - 36px)) */
+#cockpit-stage {
+  position: absolute;
+  top: 36px;
+  left: 0;
+  width: 100vw;
+  height: calc(100vh - 36px);
+  overflow: hidden;
+  background: #11151a;
+}
+
+.fitbox-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #11151a;
+}
+
+.fitbox-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+/* SVG Interactive Cursors */
+.svg-control {
+  cursor: pointer;
+}
+
+.svg-control text {
+  font-family: var(--font-tech);
+  pointer-events: none;
+}
+
+/* SimBrief OFP Paste Overlay (Cockpit Technical Style) */
+#simbrief-modal {
+  position: fixed;
+  inset: 36px 0 0 0;
+  background: rgba(5, 7, 10, 0.84);
+  z-index: 50;
+  display: none;
+}
+
+#simbrief-modal.open {
+  display: block;
+}
+
+.sb-dialog {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 640px;
+  height: 410px;
+  transform: translate(-50%, -50%);
+  background: #1e242b;
+  border: 2px solid #4d5b68;
+  padding: 12px;
+}
+
+.sb-header {
+  height: 24px;
+  line-height: 24px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--arinc-cyan);
+  border-bottom: 1px solid #3c4854;
+  margin-bottom: 8px;
+}
+
+.sb-textarea {
+  width: 100%;
+  height: 305px;
+  background: #05070a;
+  color: var(--arinc-green);
+  border: 1px solid #3c4854;
+  font-family: var(--font-tech);
+  font-size: 11px;
+  padding: 8px;
+  resize: none;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.sb-actions {
+  margin-top: 8px;
+  text-align: right;
+}
+
+.sb-status {
+  float: left;
+  line-height: 24px;
+  color: var(--arinc-amber);
+  font-size: 10px;
+}
