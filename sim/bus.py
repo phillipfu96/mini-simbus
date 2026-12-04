@@ -618,6 +618,25 @@ class AircraftBus:
         if cmd == "fcu.ls1":
             self.fcu.ls1 = bool(data.get("on", not self.fcu.ls1))
             return True
+        if cmd == "fcu.loc":
+            self.fcu.loc = bool(data.get("on", not self.fcu.loc))
+            return True
+        if cmd == "fcu.appr":
+            self.fcu.appr = bool(data.get("on", not self.fcu.appr))
+            return True
+        if cmd == "fcu.exped":
+            self.fcu.exped = bool(data.get("on", not self.fcu.exped))
+            return True
+        if cmd == "fcu.alt_step":
+            self.fcu.alt_step_1000 = bool(data.get("step1000", not self.fcu.alt_step_1000))
+            return True
+        if cmd == "efis.vor_adf":
+            side = int(data.get("unit", 1))
+            mode = str(data.get("mode", "OFF")).upper()
+            if side in (1, 2) and mode in ("ADF", "OFF", "VOR"):
+                setattr(self.efis, f"vor_adf_{side}", mode)
+                return True
+            return False
         if cmd == "efis.nd_mode":
             mode = str(data.get("mode", "")).upper()
             if mode in ("ILS", "VOR", "NAV", "ARC", "PLAN"):

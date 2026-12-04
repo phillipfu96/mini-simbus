@@ -7,6 +7,7 @@ import { TopBar } from "./components/TopBar.js";
 import { FitBox } from "./components/FitBox.js";
 import { BaseControlsDeck } from "./components/BaseControlsDeck.js";
 import { PedestalPanel } from "./pedestal/PedestalPanel.js";
+import { MainPanelView } from "./mainpanel/MainPanelView.js";
 
 const topBarEl = document.getElementById("top-bar");
 const stageEl = document.getElementById("cockpit-stage");
@@ -16,10 +17,10 @@ const sbStatusEl = document.getElementById("sb-status");
 const sbImportBtn = document.getElementById("sb-import-btn");
 const sbCloseBtn = document.getElementById("sb-close-btn");
 
-let currentView = "PEDESTAL";
+let currentView = "MAIN_PANEL";
 let activePanelInstance = null;
 
-const fitBox = new FitBox(stageEl, 1120, 1500);
+const fitBox = new FitBox(stageEl, 1680, 980);
 
 function openSimbriefModal() {
   const powered = Boolean(client.latestState?.bus?.elec?.du_powered);
@@ -31,8 +32,18 @@ function openSimbriefModal() {
 }
 
 function mountActiveView(viewId) {
+  if (activePanelInstance && typeof activePanelInstance.destroy === "function") {
+    activePanelInstance.destroy();
+  }
   currentView = viewId;
-  if (viewId === "PEDESTAL") {
+
+  if (viewId === "MAIN_PANEL") {
+    fitBox.setDimensions(1680, 980);
+    activePanelInstance = new MainPanelView(fitBox.canvasEl, {
+      onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
+      onQueryNearby: (lat, lon, r) => client.getNearby(lat, lon, r),
+    });
+  } else if (viewId === "PEDESTAL") {
     fitBox.setDimensions(1120, 1500);
     activePanelInstance = new PedestalPanel(fitBox.canvasEl, {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
@@ -45,6 +56,7 @@ function mountActiveView(viewId) {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
     });
   }
+
   if (client.latestState) {
     activePanelInstance.update(client.latestState);
   }

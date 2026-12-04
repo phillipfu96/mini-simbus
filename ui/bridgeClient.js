@@ -8,6 +8,19 @@ export class CockpitBridgeClient {
     this.onState = onState;
     this.eventSource = null;
     this.latestState = null;
+    this._closing = false;
+
+    const cleanup = () => this.close();
+    window.addEventListener("beforeunload", cleanup);
+    window.addEventListener("pagehide", cleanup);
+  }
+
+  close() {
+    this._closing = true;
+    if (this.eventSource) {
+      this.eventSource.close();
+      this.eventSource = null;
+    }
   }
 
   async start() {
@@ -26,8 +39,12 @@ export class CockpitBridgeClient {
       }
     }
 
-    // Subscribe to 10Hz SSE state stream
-    this._connectStream();
+    // Subscribe to 10Hz SSE state stream after window load so navigation/reload never blocks on open stream
+    if (document.readyState === "complete") {
+      setTimeout(() => this._connectStream(), 20);
+    } else {
+      window.addEventListener("load", () => setTimeout(() => this._connectStream(), 20), { once: true });
+    }
   }
 
   _connectStream() {
@@ -45,7 +62,9 @@ export class CockpitBridgeClient {
     };
     es.onerror = () => {
       es.close();
-      setTimeout(() => this._connectStream(), 600);
+      if (!this._closing) {
+        setTimeout(() => this._connectStream(), 600);
+      }
     };
     this.eventSource = es;
   }
