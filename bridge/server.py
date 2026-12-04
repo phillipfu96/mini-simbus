@@ -330,8 +330,16 @@ class CockpitServer:
                 resp = f'{{"ok":{ "true" if ok else "false" },"state":{server_ref.get_snapshot_json()}}}'
                 self._send_json(resp)
 
+        class QuietThreadingHTTPServer(ThreadingHTTPServer):
+            def handle_error(self, request: Any, client_address: Any) -> None:
+                import sys
+                exc = sys.exc_info()[1]
+                if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError)):
+                    return
+                super().handle_error(request, client_address)
+
         self._running = True
-        self._httpd = ThreadingHTTPServer((self.host, self._requested_port), CockpitRequestHandler)
+        self._httpd = QuietThreadingHTTPServer((self.host, self._requested_port), CockpitRequestHandler)
         self._httpd.daemon_threads = True
         self._http_thread = threading.Thread(target=self._httpd.serve_forever, name="CockpitHTTP", daemon=True)
         self._http_thread.start()

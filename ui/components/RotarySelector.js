@@ -14,6 +14,9 @@ export class RotarySelector {
       x,
       y,
       radius = 18,
+      labelRadius = null,
+      labelFontSize = 8.4,
+      centerLabels = false,
       title = "",
       positions = [], // [{ value, label, angleDeg }]
       initialIndex = 0,
@@ -62,10 +65,11 @@ export class RotarySelector {
     }
 
     // Radial tick marks & detent labels
+    const effLblR = labelRadius !== null ? labelRadius : radius + 17;
     positions.forEach((pos, idx) => {
       const inner = polarToXY(radius + 4, pos.angleDeg);
       const outer = polarToXY(radius + 9, pos.angleDeg);
-      const lblPt = polarToXY(radius + 17, pos.angleDeg);
+      const lblPt = polarToXY(effLblR, pos.angleDeg);
 
       this.root.appendChild(svgEl("line", {
         x1: inner.x.toFixed(1),
@@ -77,12 +81,12 @@ export class RotarySelector {
       }));
 
       if (pos.label) {
-        const anchor = lblPt.x < -5 ? "end" : (lblPt.x > 5 ? "start" : "middle");
+        const anchor = centerLabels ? "middle" : (lblPt.x < -5 ? "end" : (lblPt.x > 5 ? "start" : "middle"));
         const hitLbl = svgEl("text", {
           x: lblPt.x.toFixed(1),
           y: (lblPt.y + 3).toFixed(1),
           fill: "#f0f4f8",
-          "font-size": 8.4,
+          "font-size": labelFontSize,
           "font-weight": "700",
           "text-anchor": anchor,
         }, pos.label);
