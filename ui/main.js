@@ -8,6 +8,7 @@ import { FitBox } from "./components/FitBox.js";
 import { BaseControlsDeck } from "./components/BaseControlsDeck.js";
 import { PedestalPanel } from "./pedestal/PedestalPanel.js";
 import { MainPanelView } from "./mainpanel/MainPanelView.js";
+import { OverheadView } from "./overhead/OverheadView.js";
 
 const topBarEl = document.getElementById("top-bar");
 const stageEl = document.getElementById("cockpit-stage");
@@ -37,7 +38,12 @@ function mountActiveView(viewId) {
   }
   currentView = viewId;
 
-  if (viewId === "MAIN_PANEL") {
+  if (viewId === "OVERHEAD") {
+    fitBox.setDimensions(1500, 1540);
+    activePanelInstance = new OverheadView(fitBox.canvasEl, {
+      onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
+    });
+  } else if (viewId === "MAIN_PANEL") {
     fitBox.setDimensions(1680, 980);
     activePanelInstance = new MainPanelView(fitBox.canvasEl, {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),

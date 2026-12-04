@@ -728,6 +728,33 @@ class AircraftBus:
             self.ovhd.land_l_on = on
             self.ovhd.land_r_on = on
             return True
+        if cmd == "ovhd.wing":
+            self.ovhd.wing_on = bool(data.get("on", not self.ovhd.wing_on))
+            return True
+        if cmd == "ovhd.rwy_turnoff":
+            self.ovhd.rwy_turnoff_on = bool(data.get("on", not self.ovhd.rwy_turnoff_on))
+            return True
+        if cmd == "ovhd.emer_exit":
+            mode = str(data.get("mode", "")).upper()
+            if mode in ("OFF", "ARM", "ON"):
+                self.ovhd.emer_exit_lt = mode
+                return True
+            return False
+        if cmd in ("ovhd.wing_anti_ice", "ovhd.eng1_anti_ice", "ovhd.eng2_anti_ice", "ovhd.probe_heat", "ovhd.crew_oxy"):
+            attr_map = {
+                "ovhd.wing_anti_ice": "wing_anti_ice",
+                "ovhd.eng1_anti_ice": "eng1_anti_ice",
+                "ovhd.eng2_anti_ice": "eng2_anti_ice",
+                "ovhd.probe_heat": "probe_window_heat_auto",
+                "ovhd.crew_oxy": "crew_supply_oxy",
+            }
+            attr = attr_map[cmd]
+            setattr(self.ovhd, attr, bool(data.get("on", not getattr(self.ovhd, attr))))
+            return True
+        if cmd in ("engines.man_start1", "engines.man_start2"):
+            attr = "man_start_1" if cmd.endswith("1") else "man_start_2"
+            setattr(self.engines, attr, bool(data.get("on", not getattr(self.engines, attr))))
+            return True
 
         # ECAM & ECP
         if cmd == "ecam.master_warn_ack":
