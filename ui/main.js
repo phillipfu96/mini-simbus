@@ -31,6 +31,34 @@ function openSimbriefModal() {
   sbTextareaEl.focus();
 }
 
+function handleZoomChange(z) {
+  topBar.setZoomDisplay(z);
+}
+
+function zoomIn() {
+  if (currentView === "SPLIT" && activePanelInstance) {
+    activePanelInstance.zoomIn();
+  } else if (activeFitBox) {
+    activeFitBox.zoomIn();
+  }
+}
+
+function zoomOut() {
+  if (currentView === "SPLIT" && activePanelInstance) {
+    activePanelInstance.zoomOut();
+  } else if (activeFitBox) {
+    activeFitBox.zoomOut();
+  }
+}
+
+function zoomReset() {
+  if (currentView === "SPLIT" && activePanelInstance) {
+    activePanelInstance.resetZoom();
+  } else if (activeFitBox) {
+    activeFitBox.resetZoom();
+  }
+}
+
 function mountActiveView(viewId) {
   if (activePanelInstance && typeof activePanelInstance.destroy === "function") {
     activePanelInstance.destroy();
@@ -41,26 +69,28 @@ function mountActiveView(viewId) {
     activeFitBox = null;
   }
   currentView = viewId;
+  topBar.setZoomDisplay(1.0);
 
   if (viewId === "SPLIT") {
     activePanelInstance = new SplitView(stageEl, {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
       onQueryNearby: (lat, lon, r) => client.getNearby(lat, lon, r),
       onOpenSimbrief: openSimbriefModal,
+      onZoomChange: handleZoomChange,
     });
   } else if (viewId === "OVERHEAD") {
-    activeFitBox = new FitBox(stageEl, 1500, 1540);
+    activeFitBox = new FitBox(stageEl, 1500, 1540, { onZoomChange: handleZoomChange });
     activePanelInstance = new OverheadView(activeFitBox.canvasEl, {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
     });
   } else if (viewId === "MAIN_PANEL") {
-    activeFitBox = new FitBox(stageEl, 1680, 980);
+    activeFitBox = new FitBox(stageEl, 1680, 980, { onZoomChange: handleZoomChange });
     activePanelInstance = new MainPanelView(activeFitBox.canvasEl, {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
       onQueryNearby: (lat, lon, r) => client.getNearby(lat, lon, r),
     });
   } else {
-    activeFitBox = new FitBox(stageEl, 1120, 1500);
+    activeFitBox = new FitBox(stageEl, 1120, 1500, { onZoomChange: handleZoomChange });
     activePanelInstance = new PedestalPanel(activeFitBox.canvasEl, {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
       onOpenSimbrief: openSimbriefModal,
@@ -86,6 +116,9 @@ const topBar = new TopBar(topBarEl, {
   onSelectView: (viewId) => mountActiveView(viewId),
   onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
   onOpenSimbrief: openSimbriefModal,
+  onZoomIn: zoomIn,
+  onZoomOut: zoomOut,
+  onZoomReset: zoomReset,
 });
 
 mountActiveView(currentView);
@@ -116,6 +149,24 @@ window.addEventListener("keydown", (ev) => {
       sbModalEl.classList.remove("open");
     }
     return;
+  }
+
+  if (ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    if (ev.key === "=" || ev.key === "+") {
+      ev.preventDefault();
+      zoomIn();
+      return;
+    }
+    if (ev.key === "-") {
+      ev.preventDefault();
+      zoomOut();
+      return;
+    }
+    if (ev.key === "0") {
+      ev.preventDefault();
+      zoomReset();
+      return;
+    }
   }
 
   if (currentView !== "PEDESTAL" && currentView !== "SPLIT") return;

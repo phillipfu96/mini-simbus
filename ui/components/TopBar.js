@@ -29,12 +29,15 @@ const FAILURES = [
 ];
 
 export class TopBar {
-  constructor(hostEl, { activeView = "MAIN_PANEL", onSelectView, onDispatch, onOpenSimbrief }) {
+  constructor(hostEl, { activeView = "MAIN_PANEL", onSelectView, onDispatch, onOpenSimbrief, onZoomIn, onZoomOut, onZoomReset }) {
     this.hostEl = hostEl;
     this.activeView = activeView;
     this.onSelectView = onSelectView;
     this.onDispatch = onDispatch;
     this.onOpenSimbrief = onOpenSimbrief;
+    this.onZoomIn = onZoomIn;
+    this.onZoomOut = onZoomOut;
+    this.onZoomReset = onZoomReset;
 
     this.viewBtns = new Map();
     this.presetBtns = new Map();
@@ -96,9 +99,36 @@ export class TopBar {
     }
     this.hostEl.appendChild(failGrp);
 
-    // Group 4 (Right): Sim Controls
+    // Group 4 (Right): Zoom + Sim Controls
     const simGrp = document.createElement("div");
     simGrp.className = "tb-group tb-group-right";
+
+    const zoomOutBtn = document.createElement("button");
+    zoomOutBtn.className = "tb-btn";
+    zoomOutBtn.textContent = "-";
+    zoomOutBtn.title = "Zoom Out (Ctrl+-)";
+    zoomOutBtn.addEventListener("click", () => {
+      if (this.onZoomOut) this.onZoomOut();
+    });
+    simGrp.appendChild(zoomOutBtn);
+
+    this.zoomResetBtn = document.createElement("button");
+    this.zoomResetBtn.className = "tb-btn";
+    this.zoomResetBtn.textContent = "100%";
+    this.zoomResetBtn.title = "Reset Zoom (Ctrl+0)";
+    this.zoomResetBtn.addEventListener("click", () => {
+      if (this.onZoomReset) this.onZoomReset();
+    });
+    simGrp.appendChild(this.zoomResetBtn);
+
+    const zoomInBtn = document.createElement("button");
+    zoomInBtn.className = "tb-btn";
+    zoomInBtn.textContent = "+";
+    zoomInBtn.title = "Zoom In (Ctrl++)";
+    zoomInBtn.addEventListener("click", () => {
+      if (this.onZoomIn) this.onZoomIn();
+    });
+    simGrp.appendChild(zoomInBtn);
 
     this.simBadge = document.createElement("span");
     this.simBadge.className = "tb-badge";
@@ -140,6 +170,13 @@ export class TopBar {
     if (emit && this.onSelectView) {
       this.onSelectView(viewId);
     }
+  }
+
+  setZoomDisplay(zoomFactor) {
+    if (!this.zoomResetBtn) return;
+    const pct = Math.round((zoomFactor || 1.0) * 100);
+    this.zoomResetBtn.textContent = `${pct}%`;
+    this.zoomResetBtn.classList.toggle("active", pct > 100);
   }
 
   updateFromBus(bus) {

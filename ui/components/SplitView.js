@@ -10,7 +10,7 @@ import { MainPanelView } from "../mainpanel/MainPanelView.js";
 import { PedestalPanel } from "../pedestal/PedestalPanel.js";
 
 export class SplitView {
-  constructor(hostEl, { onDispatch, onQueryNearby, onOpenSimbrief }) {
+  constructor(hostEl, { onDispatch, onQueryNearby, onOpenSimbrief, onZoomChange = null }) {
     this.hostEl = hostEl;
 
     this.root = document.createElement("div");
@@ -44,8 +44,8 @@ export class SplitView {
     this.hostEl.innerHTML = "";
     this.hostEl.appendChild(this.root);
 
-    this.leftFit = new FitBox(leftPane, 1680, 980);
-    this.rightFit = new FitBox(rightPane, 1120, 1500);
+    this.leftFit = new FitBox(leftPane, 1680, 980, { onZoomChange });
+    this.rightFit = new FitBox(rightPane, 1120, 1500, { onZoomChange });
 
     this.mainPanel = new MainPanelView(this.leftFit.canvasEl, {
       onDispatch,
@@ -55,6 +55,21 @@ export class SplitView {
       onDispatch,
       onOpenSimbrief,
     });
+  }
+
+  zoomIn() {
+    this.leftFit.zoomIn();
+    this.rightFit.zoomIn();
+  }
+
+  zoomOut() {
+    this.leftFit.zoomOut();
+    this.rightFit.zoomOut();
+  }
+
+  resetZoom() {
+    this.leftFit.resetZoom();
+    this.rightFit.resetZoom();
   }
 
   update(snapshot) {
