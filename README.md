@@ -47,6 +47,6 @@ python -m unittest test_mcdu.py -v
 python -m unittest discover -s tests -v
 ```
 
-> **Note:** Standalone Windows `.exe` builds in [GitHub Releases](https://github.com/phillipfu96/mini-simbus/releases/latest) currently package the legacy v1 `tkinter` MCDU (`main.py`); v2 `.exe` packaging (`app.py` + `ui/`) and `SPLIT VIEW` are scheduled for Milestone 6 (see [PROGRESS.md](PROGRESS.md)).
+> **Download (Windows):** Grab the standalone **`MiniSimbus_A320.exe`** (includes the full v2 cockpit UI + worldwide navigation database — no Python required) from the [latest GitHub Release](https://github.com/phillipfu96/mini-simbus/releases/latest), or build locally with `build_exe.bat`.
 
 Built with generative AI assistance.

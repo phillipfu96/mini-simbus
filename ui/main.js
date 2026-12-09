@@ -5,7 +5,7 @@
 import { CockpitBridgeClient } from "./bridgeClient.js";
 import { TopBar } from "./components/TopBar.js";
 import { FitBox } from "./components/FitBox.js";
-import { BaseControlsDeck } from "./components/BaseControlsDeck.js";
+import { SplitView } from "./components/SplitView.js";
 import { PedestalPanel } from "./pedestal/PedestalPanel.js";
 import { MainPanelView } from "./mainpanel/MainPanelView.js";
 import { OverheadView } from "./overhead/OverheadView.js";
@@ -20,8 +20,7 @@ const sbCloseBtn = document.getElementById("sb-close-btn");
 
 let currentView = "MAIN_PANEL";
 let activePanelInstance = null;
-
-const fitBox = new FitBox(stageEl, 1680, 980);
+let activeFitBox = null;
 
 function openSimbriefModal() {
   const powered = Boolean(client.latestState?.bus?.elec?.du_powered);
@@ -35,31 +34,36 @@ function openSimbriefModal() {
 function mountActiveView(viewId) {
   if (activePanelInstance && typeof activePanelInstance.destroy === "function") {
     activePanelInstance.destroy();
+    activePanelInstance = null;
+  }
+  if (activeFitBox) {
+    activeFitBox.destroy();
+    activeFitBox = null;
   }
   currentView = viewId;
 
-  if (viewId === "OVERHEAD") {
-    fitBox.setDimensions(1500, 1540);
-    activePanelInstance = new OverheadView(fitBox.canvasEl, {
+  if (viewId === "SPLIT") {
+    activePanelInstance = new SplitView(stageEl, {
+      onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
+      onQueryNearby: (lat, lon, r) => client.getNearby(lat, lon, r),
+      onOpenSimbrief: openSimbriefModal,
+    });
+  } else if (viewId === "OVERHEAD") {
+    activeFitBox = new FitBox(stageEl, 1500, 1540);
+    activePanelInstance = new OverheadView(activeFitBox.canvasEl, {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
     });
   } else if (viewId === "MAIN_PANEL") {
-    fitBox.setDimensions(1680, 980);
-    activePanelInstance = new MainPanelView(fitBox.canvasEl, {
+    activeFitBox = new FitBox(stageEl, 1680, 980);
+    activePanelInstance = new MainPanelView(activeFitBox.canvasEl, {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
       onQueryNearby: (lat, lon, r) => client.getNearby(lat, lon, r),
     });
-  } else if (viewId === "PEDESTAL") {
-    fitBox.setDimensions(1120, 1500);
-    activePanelInstance = new PedestalPanel(fitBox.canvasEl, {
+  } else {
+    activeFitBox = new FitBox(stageEl, 1120, 1500);
+    activePanelInstance = new PedestalPanel(activeFitBox.canvasEl, {
       onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
       onOpenSimbrief: openSimbriefModal,
-    });
-  } else {
-    fitBox.setDimensions(1440, 860);
-    activePanelInstance = new BaseControlsDeck(fitBox.canvasEl, {
-      viewName: viewId,
-      onDispatch: (cmd, payload) => client.dispatch(cmd, payload),
     });
   }
 
@@ -105,7 +109,7 @@ sbImportBtn.addEventListener("click", async () => {
   }
 });
 
-// Physical keyboard shortcut support for MCDU scratchpad when PEDESTAL view is open
+// Physical keyboard shortcut support for MCDU scratchpad in PEDESTAL and SPLIT views
 window.addEventListener("keydown", (ev) => {
   if (sbModalEl.classList.contains("open")) {
     if (ev.key === "Escape") {
@@ -114,7 +118,7 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
 
-  if (currentView !== "PEDESTAL") return;
+  if (currentView !== "PEDESTAL" && currentView !== "SPLIT") return;
   if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
 
   const key = ev.key;

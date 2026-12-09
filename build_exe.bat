@@ -2,18 +2,32 @@
 setlocal
 cd /d "%~dp0"
 
-echo [1/3] Running unit tests...
+echo [1/4] Installing dependencies...
+python -m pip install -r requirements.txt pyinstaller
+if errorlevel 1 (
+    echo ERROR: Dependency install failed.
+    if /I not "%~1"=="--nopause" pause
+    exit /b 1
+)
+
+echo.
+echo [2/4] Running unit tests...
 python -m unittest test_mcdu.py -v
 if errorlevel 1 (
-    echo.
-    echo ERROR: Tests failed. Aborting build.
+    echo ERROR: FMS tests failed. Aborting build.
+    if /I not "%~1"=="--nopause" pause
+    exit /b 1
+)
+python -m unittest discover -s tests -v
+if errorlevel 1 (
+    echo ERROR: Aircraft system tests failed. Aborting build.
     if /I not "%~1"=="--nopause" pause
     exit /b 1
 )
 
 if not exist "mcdu_nav.db" (
     echo.
-    echo [1.5/3] mcdu_nav.db not found. Downloading worldwide navdata...
+    echo [3/4] mcdu_nav.db not found. Downloading worldwide navdata...
     python import_navdata.py
     if errorlevel 1 (
         echo ERROR: Failed to build mcdu_nav.db.
@@ -23,28 +37,14 @@ if not exist "mcdu_nav.db" (
 )
 
 echo.
-echo [2/3] Checking PyInstaller...
-python -m PyInstaller --version >nul 2>&1
+echo [4/4] Building dist\MiniSimbus_A320.exe...
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name MiniSimbus_A320 --add-data "mcdu_nav.db;." --add-data "ui;ui" --collect-submodules webview app.py
 if errorlevel 1 (
-    echo Installing PyInstaller...
-    python -m pip install pyinstaller
-    if errorlevel 1 (
-        echo ERROR: Could not install PyInstaller.
-        if /I not "%~1"=="--nopause" pause
-        exit /b 1
-    )
-)
-
-echo.
-echo [3/3] Building dist\A320_MCDU.exe...
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name A320_MCDU --add-data "mcdu_nav.db;." main.py
-if errorlevel 1 (
-    echo.
     echo ERROR: PyInstaller build failed.
     if /I not "%~1"=="--nopause" pause
     exit /b 1
 )
 
 echo.
-echo Done! Built: %cd%\dist\A320_MCDU.exe
+echo Done! Built: %cd%\dist\MiniSimbus_A320.exe
 if /I not "%~1"=="--nopause" pause

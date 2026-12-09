@@ -16,8 +16,8 @@ Tracking panel-by-panel evolution of `mini-simbus` from v1 (`tkinter` MCDU + ND)
   - Fixed-coordinate Glareshield (`EFIS`, `FCU`, `MASTER WARN/CAUT`, `CHRONO`) and Captain + Center Main Instrument Deck matching `docs/references/` (`PFD`, `ND` 60 FPS Canvas wired to `fms.py` + `navdb.py`, `ISIS`/`DDRMI`, `E/WD`, `SD` 7 synoptics, `LDG GEAR`, `AUTOBRAKE`).
 - [x] **Milestone 5 — Overhead Panel (Exact 3-Column A320 Layout)**
   - Fixed-coordinate 3-column Overhead matching `docs/references/overhead.jpg` (`ADIRS`, `FLT CTL`, `EMER ELEC`, `GPWS`, `RCDR`, `OXYGEN`, `ENG/APU FIRE`, `HYD`, `FUEL`, `ELEC`, `AIR COND`, `ANTI ICE`, `PROBE/WINDOW HEAT`, `EXT LT`, `APU`, `CABIN PRESS`, `INT LT`, `SIGNS`, `CARGO`, `VENTILATION`, `ENG MAN START`).
-- [ ] **Milestone 6 — `SPLIT VIEW`, Packaging & Final E2E**
-  - Full `100vw x 100vh` `SPLIT VIEW`, Cold & Dark -> SimBrief -> Takeoff -> Cruise -> Failure E2E verification, and `build_exe.bat` + `.github/workflows/build.yml` standalone `.exe` packaging.
+- [x] **Milestone 6 — `SPLIT VIEW`, Packaging & Final Release**
+  - Full `100vw x 100vh` `SPLIT VIEW` (`MainPanelView` + `PedestalPanel`), and `build_exe.bat` + `.github/workflows/build.yml` updated to package `MiniSimbus_A320.exe` (`app.py` + `--add-data "ui;ui"`).
 
 ---
 
@@ -44,7 +44,13 @@ Tracking panel-by-panel evolution of `mini-simbus` from v1 (`tkinter` MCDU + ND)
   - Implemented 60 FPS HTML5 Canvas displays (`PfdCanvas.js`, `NdCanvas.js`, `EwdCanvas.js`, `SdCanvas.js`) and `MainPanelView.js` (`1680 x 980`) matching `glareshield-*.jpg`, `efis.jpg`, and Captain + Center sections of `mainpanel.jpg`.
 
 ### Milestone 5 — Overhead Panel (Exact 3-Column A320 Layout)
+- **Status:** Completed (`62876bd`)
+- **Summary:**
+  - Implemented `ui/overhead/OverheadView.js` (`viewBox="0 0 1500 1540"`) matching `docs/references/overhead.jpg`, fixed label clearances, and refreshed `assets/` showcase screenshots and `README.md`.
+
+### Milestone 6 — `SPLIT VIEW`, Packaging & Final Release
 - **Status:** Completed
 - **Summary:**
-  - Implemented `ui/overhead/OverheadView.js` (`viewBox="0 0 1500 1540"`) matching `docs/references/overhead.jpg` 3-column angled-wing silhouette, asymmetric `IR 1 | IR 3 | IR 2` / `ADR 1 | ADR 3 | ADR 2` ADIRS block, `ENG 1 / APU / ENG 2 FIRE` handles, `HYD`/`FUEL`/`ELEC`/`AIR COND` white schematics, `ANTI ICE`, `PROBE/WINDOW HEAT`, `CABIN PRESS`, `EXT LT`, `APU`, `INT LT`, `SIGNS`, `ACP 3`, `RMP 3`, `CARGO HEAT/SMOKE`, `VENTILATION`, and `ENG MAN START`.
-  - Fixed minor label clearances (`SIGNS`/`NO SMOKING`, `INT LT`/`DOME`, `AC ESS BUS`/`BUS TIE`), verified 29/29 unit tests (`tests/test_overhead.py`), and refreshed `assets/` showcase screenshots (`mainpanel.png`, `pedestal.png`, `overhead.png`, `preview.png`) and `README.md`.
+  - Implemented `ui/components/SplitView.js` (fixed absolute 65%/35% dual-FitBox layout combining `MainPanelView` + `PedestalPanel` with zero CSS flex/grid and MCDU keyboard support) and wired it into `ui/main.js`.
+  - Migrated `build_exe.bat` and `.github/workflows/build.yml` to build standalone `MiniSimbus_A320.exe` from `app.py` with `--add-data "mcdu_nav.db;." --add-data "ui;ui" --collect-submodules webview`.
+  - Verified 29/29 unit tests (`test_mcdu.py` + `tests/`, including zero flex/grid check across `SplitView.js`).

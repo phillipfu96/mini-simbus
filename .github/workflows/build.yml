@@ -35,14 +35,14 @@ jobs:
       - name: Build worldwide navigation database
         run: python import_navdata.py
 
-      - name: Build standalone A320_MCDU.exe
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name A320_MCDU --add-data "mcdu_nav.db;." main.py
+      - name: Build standalone MiniSimbus_A320.exe
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name MiniSimbus_A320 --add-data "mcdu_nav.db;." --add-data "ui;ui" --collect-submodules webview app.py
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: A320_MCDU-windows
-          path: dist/A320_MCDU.exe
+          name: MiniSimbus_A320-windows
+          path: dist/MiniSimbus_A320.exe
 
       - name: Publish GitHub Release
         shell: pwsh
@@ -51,21 +51,21 @@ jobs:
         run: |
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $tag = $env:GITHUB_REF_NAME
-            $title = "$tag - A320 MCDU + ND Simulator"
-            $notes = "Automated Windows release build for $tag (includes worldwide navigation database)."
+            $title = "$tag - Mini-Simbus v2 (A320 2D Cockpit Simulator)"
+            $notes = "Automated Windows release build for $tag (full A320 2D cockpit + worldwide navigation database)."
           } else {
             $tag = "latest"
-            $title = "Latest Build - A320 MCDU + ND Simulator"
+            $title = "Latest Build - Mini-Simbus v2 (A320 2D Cockpit Simulator)"
             $shortSha = $env:GITHUB_SHA.Substring(0, 7)
-            $notes = "Automated Windows build from commit ``$shortSha`` (includes worldwide navigation database)."
+            $notes = "Automated Windows build from commit ``$shortSha`` (full A320 2D cockpit + worldwide navigation database)."
             git tag -f $tag
             git push origin -f "refs/tags/$tag"
           }
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag dist/A320_MCDU.exe --clobber
+            gh release upload $tag dist/MiniSimbus_A320.exe --clobber
             gh release edit $tag --title $title --notes $notes --latest
           } else {
-            gh release create $tag dist/A320_MCDU.exe --title $title --notes $notes --latest
+            gh release create $tag dist/MiniSimbus_A320.exe --title $title --notes $notes --latest
           }
