@@ -13,10 +13,15 @@ import { OverheadView } from "./overhead/OverheadView.js";
 const topBarEl = document.getElementById("top-bar");
 const stageEl = document.getElementById("cockpit-stage");
 const sbModalEl = document.getElementById("simbrief-modal");
-const sbTextareaEl = document.getElementById("sb-textarea");
+const sbUsernameEl = document.getElementById("sb-username");
 const sbStatusEl = document.getElementById("sb-status");
 const sbImportBtn = document.getElementById("sb-import-btn");
 const sbCloseBtn = document.getElementById("sb-close-btn");
+
+const savedSbUser = localStorage.getItem("mini_simbus_simbrief_user");
+if (savedSbUser) {
+  sbUsernameEl.value = savedSbUser;
+}
 
 let currentView = "MAIN_PANEL";
 let activePanelInstance = null;
@@ -25,10 +30,11 @@ let activeFitBox = null;
 function openSimbriefModal() {
   const powered = Boolean(client.latestState?.bus?.elec?.du_powered);
   sbStatusEl.textContent = powered
-    ? "PASTE SIMBRIEF OFP NAVLOG BLOCK AND PRESS UPLINK TO FMS"
-    : "MCDU UNPOWERED — ENABLE EXT PWR OR APU GEN BEFORE UPLINK";
+    ? "ENTER SIMBRIEF USERNAME TO FETCH LATEST OFP"
+    : "MCDU UNPOWERED — ENABLE EXT PWR OR APU GEN FIRST";
   sbModalEl.classList.add("open");
-  sbTextareaEl.focus();
+  sbUsernameEl.focus();
+  sbUsernameEl.select();
 }
 
 function handleZoomChange(z) {
@@ -127,9 +133,15 @@ sbCloseBtn.addEventListener("click", () => {
   sbModalEl.classList.remove("open");
 });
 
-sbImportBtn.addEventListener("click", async () => {
-  const text = sbTextareaEl.value || "";
-  const ok = await client.dispatch("mcdu.simbrief", { text });
+async function submitSimbriefFetch() {
+  const username = (sbUsernameEl.value || "").trim();
+  if (!username) {
+    sbStatusEl.textContent = "ENTER A SIMBRIEF USERNAME";
+    return;
+  }
+  localStorage.setItem("mini_simbus_simbrief_user", username);
+  sbStatusEl.textContent = "FETCHING SIMBRIEF OFP...";
+  const ok = await client.dispatch("mcdu.simbrief", { username });
   if (!ok) {
     sbStatusEl.textContent = "UPLINK REJECTED — CHECK AC POWER (DU POWERED)";
     return;
@@ -138,7 +150,15 @@ sbImportBtn.addEventListener("click", async () => {
   if (scratch === "AOC ACT F-PLN UPLINK") {
     sbModalEl.classList.remove("open");
   } else {
-    sbStatusEl.textContent = scratch || "INVALID OFP FORMAT";
+    sbStatusEl.textContent = scratch || "SIMBRIEF FETCH FAILED";
+  }
+}
+
+sbImportBtn.addEventListener("click", submitSimbriefFetch);
+sbUsernameEl.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    submitSimbriefFetch();
   }
 });
 

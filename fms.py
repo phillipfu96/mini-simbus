@@ -13,7 +13,12 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from navdb import Airport, NavDatabase, Waypoint, great_circle_nm, initial_bearing_deg
-from simbrief_parser import parse_coord_pair, parse_simbrief_navlog
+from simbrief_parser import (
+    ParsedSimbriefPlan,
+    fetch_simbrief_by_username,
+    parse_coord_pair,
+    parse_simbrief_navlog,
+)
 
 # Display colors supported by the MCDU UI
 WHITE = "#F4F6F8"
@@ -902,7 +907,18 @@ class FmsState:
         if not parsed:
             self.scratchpad = "INVALID OFP"
             return False
+        return self.import_simbrief_plan(parsed)
 
+    def import_simbrief_username(self, username: str) -> bool:
+        """Fetch the latest SimBrief OFP for `username` and load it into the active F-PLN."""
+        parsed = fetch_simbrief_by_username(username)
+        if not parsed:
+            self.scratchpad = "INVALID OFP"
+            return False
+        return self.import_simbrief_plan(parsed)
+
+    def import_simbrief_plan(self, parsed: ParsedSimbriefPlan) -> bool:
+        """Load a ParsedSimbriefPlan into the FMS, persisting any missing fixes in DB."""
         # Ensure origin & destination airports exist in DB
         orig_leg, dest_leg = parsed.legs[0], parsed.legs[-1]
         apt_o = self.db.get_airport(orig_leg.ident) or self.db.add_airport(
@@ -915,12 +931,20 @@ class FmsState:
         self.origin = apt_o.icao
         self.destination = apt_d.icao
         self.tmpy_destination = None
-        self.dep_runway = ""
-        self.arr_runway = ""
+        self.dep_runway = parsed.dep_runway or ""
+        self.arr_runway = parsed.arr_runway or ""
         self.tmpy_legs = None
         self.tmpy_dep_runway = None
         self.tmpy_arr_runway = None
         self.cruise_fl = parsed.cruise_fl
+        if parsed.flt_nbr:
+            self.flt_nbr = parsed.flt_nbr
+        if parsed.cost_index is not None:
+            self.cost_index = max(0, min(999, parsed.cost_index))
+        if parsed.block_fuel:
+            self.block_fuel = parsed.block_fuel[:6]
+        if parsed.zfw:
+            self.zfw = parsed.zfw[:10]
 
         new_legs: list[FplnLeg] = [
             FplnLeg(waypoint=Waypoint(apt_o.icao, "APT", apt_o.lat, apt_o.lon), alt_ft=apt_o.elevation_ft, via="ORIG")

@@ -124,7 +124,11 @@ class SimLoop:
             elif cmd == "mcdu.lsk":
                 self.fms.press_lsk(str(data.get("side", "L")), int(data.get("row", 1)))
             elif cmd == "mcdu.simbrief":
-                self.fms.import_simbrief_text(str(data.get("text", "")))
+                username = str(data.get("username", "")).strip()
+                if username:
+                    self.fms.import_simbrief_username(username)
+                else:
+                    self.fms.import_simbrief_text(str(data.get("text", "")))
             else:
                 return False
             self._sync_origin_if_needed()

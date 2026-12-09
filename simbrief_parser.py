@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import re
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
+
+SIMBRIEF_API_URL = "https://www.simbrief.com/api/xml.fetcher.php?username={username}&json=1"
 
 
 @dataclass(frozen=True)
@@ -22,6 +28,12 @@ class ParsedSimbriefPlan:
     destination: str
     cruise_fl: int
     legs: tuple[ParsedNavlogLeg, ...]
+    flt_nbr: str = ""
+    cost_index: Optional[int] = None
+    dep_runway: str = ""
+    arr_runway: str = ""
+    block_fuel: str = ""
+    zfw: str = ""
 
 
 _LAT_RE = re.compile(r"([NS])(\d{2})(\d{2}(?:\.\d+)?)|(\d{2})(\d{2}(?:\.\d+)?)([NS])")
@@ -138,3 +150,124 @@ def parse_simbrief_navlog(text: str) -> Optional[ParsedSimbriefPlan]:
         cruise_fl=max_fl or 350,
         legs=tuple(parsed_legs),
     )
+
+
+def parse_simbrief_json(data: dict[str, Any]) -> Optional[ParsedSimbriefPlan]:
+    """Parse a SimBrief JSON API response into a ParsedSimbriefPlan."""
+    if not isinstance(data, dict):
+        return None
+    fetch = data.get("fetch") or {}
+    status = str(fetch.get("status", "Success"))
+    if status and status.lower() != "success":
+        return None
+
+    orig_d = data.get("origin") or {}
+    dest_d = data.get("destination") or {}
+    orig_icao = str(orig_d.get("icao_code") or "").strip().upper()
+    dest_icao = str(dest_d.get("icao_code") or "").strip().upper()
+    if not orig_icao or not dest_icao:
+        return None
+
+    try:
+        orig_lat = float(orig_d["pos_lat"])
+        orig_lon = float(orig_d["pos_long"])
+        dest_lat = float(dest_d["pos_lat"])
+        dest_lon = float(dest_d["pos_long"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    orig_elev = _safe_int(orig_d.get("elevation"))
+    dest_elev = _safe_int(dest_d.get("elevation"))
+    dep_rwy = str(orig_d.get("plan_rwy") or "").strip().upper()
+    arr_rwy = str(dest_d.get("plan_rwy") or "").strip().upper()
+
+    general = data.get("general") or {}
+    atc = data.get("atc") or {}
+    init_alt = _safe_int(general.get("initial_altitude")) or 35000
+    cruise_fl = max(10, min(450, round(init_alt / 100)))
+    cost_index = _safe_int(general.get("costindex"))
+    flt_nbr = str(
+        atc.get("callsign")
+        or f"{general.get('icao_airline', '')}{general.get('flight_number', '')}"
+    ).strip().upper()[:10]
+
+    fuel_d = data.get("fuel") or {}
+    ramp_kg = _safe_float(fuel_d.get("plan_ramp"))
+    block_fuel = f"{ramp_kg / 1000.0:.1f}" if ramp_kg is not None and ramp_kg > 0 else ""
+
+    weights_d = data.get("weights") or {}
+    zfw_kg = _safe_float(weights_d.get("est_zfw"))
+    zfw_str = f"{zfw_kg / 1000.0:.1f}/28.0" if zfw_kg is not None and zfw_kg > 0 else ""
+
+    navlog = data.get("navlog") or {}
+    raw_fixes = navlog.get("fix") or []
+    if isinstance(raw_fixes, dict):
+        raw_fixes = [raw_fixes]
+
+    legs: list[ParsedNavlogLeg] = [
+        ParsedNavlogLeg(ident=orig_icao, via="ORIG", lat=orig_lat, lon=orig_lon, alt_ft=orig_elev)
+    ]
+
+    skip_idents = {"TOC", "TOD", "T/C", "T/D", "T O C", "T O D", orig_icao, dest_icao}
+    for fx in raw_fixes:
+        if not isinstance(fx, dict):
+            continue
+        ident = str(fx.get("ident") or "").strip().upper()
+        if not ident or ident in skip_idents or ident.startswith("-") or len(ident) > 6:
+            continue
+        try:
+            lat = float(fx["pos_lat"])
+            lon = float(fx["pos_long"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        via = str(fx.get("via_airway") or "DCT").strip().upper()[:7] or "DCT"
+        alt_ft = _safe_int(fx.get("altitude_feet"))
+        legs.append(ParsedNavlogLeg(ident=ident, via=via, lat=lat, lon=lon, alt_ft=alt_ft))
+
+    legs.append(
+        ParsedNavlogLeg(ident=dest_icao, via="DEST", lat=dest_lat, lon=dest_lon, alt_ft=dest_elev)
+    )
+
+    return ParsedSimbriefPlan(
+        origin=orig_icao,
+        destination=dest_icao,
+        cruise_fl=cruise_fl,
+        legs=tuple(legs),
+        flt_nbr=flt_nbr,
+        cost_index=cost_index,
+        dep_runway=dep_rwy,
+        arr_runway=arr_rwy,
+        block_fuel=block_fuel,
+        zfw=zfw_str,
+    )
+
+
+def fetch_simbrief_by_username(username: str, timeout: float = 10.0) -> Optional[ParsedSimbriefPlan]:
+    """Fetch the latest SimBrief OFP for `username` via the public SimBrief JSON API."""
+    user = username.strip()
+    if not user:
+        return None
+    url = SIMBRIEF_API_URL.format(username=urllib.parse.quote(user))
+    req = urllib.request.Request(url, headers={"User-Agent": "Mini-Simbus/2.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                return None
+            data = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+    return parse_simbrief_json(data)
+
+
+def _safe_int(val: Any) -> Optional[int]:
+    try:
+        return int(round(float(val)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _safe_float(val: Any) -> Optional[float]:
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None

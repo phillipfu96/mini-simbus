@@ -86,6 +86,43 @@ class TestPedestalAndMcdu(unittest.TestCase):
         pb = self.server.js_api.dispatch("flight.park_brk", {"on": False})
         self.assertFalse(pb["state"]["bus"]["flight"]["park_brk"])
 
+    def test_simbrief_json_username_fetch_uplink(self) -> None:
+        from unittest.mock import patch
+        from simbrief_parser import parse_simbrief_json
+
+        sample_json = {
+            "fetch": {"status": "Success"},
+            "origin": {"icao_code": "LEVC", "pos_lat": "39.4893", "pos_long": "-0.4816", "elevation": "240", "plan_rwy": "30"},
+            "destination": {"icao_code": "LEMD", "pos_lat": "40.4722", "pos_long": "-3.5608", "elevation": "2000", "plan_rwy": "32R"},
+            "general": {"initial_altitude": "19000", "costindex": "25"},
+            "atc": {"callsign": "IBE1234"},
+            "fuel": {"plan_ramp": "6400"},
+            "weights": {"est_zfw": "58400"},
+            "navlog": {
+                "fix": [
+                    {"ident": "CLS", "via_airway": "CENTA8A", "pos_lat": "39.7066", "pos_long": "-0.9866", "altitude_feet": "18800"},
+                    {"ident": "TOC", "via_airway": "CENTA8A", "pos_lat": "39.7100", "pos_long": "-0.9900", "altitude_feet": "19000"},
+                    {"ident": "CENTA", "via_airway": "CENTA8A", "pos_lat": "39.9000", "pos_long": "-1.4317", "altitude_feet": "19000"},
+                ]
+            },
+        }
+        parsed = parse_simbrief_json(sample_json)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed.origin, "LEVC")
+        self.assertEqual(parsed.destination, "LEMD")
+        self.assertEqual(parsed.cruise_fl, 190)
+        self.assertEqual(parsed.flt_nbr, "IBE1234")
+        self.assertEqual([l.ident for l in parsed.legs], ["LEVC", "CLS", "CENTA", "LEMD"])
+
+        self.server.js_api.dispatch("preset.apu_running", {})
+        with patch("fms.fetch_simbrief_by_username", return_value=parsed):
+            res = self.server.js_api.dispatch("mcdu.simbrief", {"username": "pilot_test"})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["state"]["mcdu"]["scratchpad"]["left"], "AOC ACT F-PLN UPLINK")
+        self.assertEqual(res["state"]["nav"]["origin"], "LEVC")
+        self.assertEqual(res["state"]["nav"]["destination"], "LEMD")
+        self.assertEqual(res["state"]["nav"]["flt_nbr"], "IBE1234")
+
 
 if __name__ == "__main__":
     unittest.main()

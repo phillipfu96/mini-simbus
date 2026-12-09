@@ -14,11 +14,12 @@
     <div id="simbrief-modal">
       <div class="sb-dialog">
         <div class="sb-header">AOC SIMBRIEF OFP UPLINK</div>
-        <textarea id="sb-textarea" class="sb-textarea" spellcheck="false" placeholder="PASTE SIMBRIEF OFP NAVLOG BLOCK..."></textarea>
+        <label class="sb-label" for="sb-username">SIMBRIEF USERNAME</label>
+        <input id="sb-username" class="sb-input" type="text" autocomplete="off" spellcheck="false" placeholder="ENTER SIMBRIEF USERNAME..." />
         <div class="sb-actions">
           <span id="sb-status" class="sb-status"></span>
           <button id="sb-close-btn" class="tb-btn" type="button">CANCEL</button>
-          <button id="sb-import-btn" class="tb-btn active" type="button">UPLINK TO FMS</button>
+          <button id="sb-import-btn" class="tb-btn active" type="button">FETCH OFP</button>
         </div>
       </div>
     </div>
