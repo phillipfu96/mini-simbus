@@ -49,23 +49,33 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $commitMsg = (git log -1 --pretty=%s).Trim()
+          $body = @"
+          ## Download
+          Download **`MiniSimbus_A320.exe`** below and double-click to run on Windows (standalone — no Python required, includes worldwide navdata).
+
+          ### Build Info
+          - **Commit:** ``$shortSha`` — $commitMsg
+          - **Includes:** Full 2D A320 Cockpit (`Overhead`, `Main Panel + Glareshield`, `Pedestal & MCDU`, `Split View`), 60 FPS `PFD`/`ND`/`E/WD`/`SD`, Zoom & Pan (`Ctrl+Wheel`), and direct SimBrief OFP uplink by username.
+          "@
+
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $tag = $env:GITHUB_REF_NAME
-            $title = "$tag - Mini-Simbus v2 (A320 2D Cockpit Simulator)"
-            $notes = "Automated Windows release build for $tag (full A320 2D cockpit + worldwide navigation database)."
+            $title = "Mini-Simbus $tag — A320 2D Cockpit Simulator"
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) {
+              gh release delete $tag --yes
+            }
+            gh release create $tag dist/MiniSimbus_A320.exe --title $title --notes $body --latest
           } else {
             $tag = "latest"
-            $title = "Latest Build - Mini-Simbus v2 (A320 2D Cockpit Simulator)"
-            $shortSha = $env:GITHUB_SHA.Substring(0, 7)
-            $notes = "Automated Windows build from commit ``$shortSha`` (full A320 2D cockpit + worldwide navigation database)."
+            $title = "Mini-Simbus v2 (Latest Build — $shortSha)"
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) {
+              gh release delete $tag --yes
+            }
             git tag -f $tag
             git push origin -f "refs/tags/$tag"
-          }
-
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag dist/MiniSimbus_A320.exe --clobber
-            gh release edit $tag --title $title --notes $notes --latest
-          } else {
-            gh release create $tag dist/MiniSimbus_A320.exe --title $title --notes $notes --latest
+            gh release create $tag dist/MiniSimbus_A320.exe --title $title --notes $body --latest
           }
