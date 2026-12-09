@@ -549,7 +549,7 @@ export class OverheadView {
     this._kGalley = new KorryButton(elec, { x: 48, y: 88, label: "GALLEY" });
     this._kBusTie = new KorryButton(elec, {
       x: 353,
-      y: 126,
+      y: 132,
       label: "BUS TIE",
       sideAuto: true,
       onPress: () => this.onDispatch("elec.bus_tie", {}),
@@ -796,12 +796,12 @@ export class OverheadView {
     });
 
     // INT LT & SIGNS (x=428..748)
-    drawPanelLabel(bot, 588, 18, "INT LT", { size: 10 });
+    drawPanelLabel(bot, 588, 16, "INT LT", { size: 9.5 });
     drawPanelLabel(bot, 476, 36, "OVHD INTEG", { size: 7 });
     bot.appendChild(svgEl("circle", { cx: 476, cy: 58, r: 13, fill: "#cfd8e2", stroke: "#2b3540", "stroke-width": 1.2 }));
     new ToggleSwitch(bot, {
       x: 562,
-      y: 62,
+      y: 66,
       title: "DOME",
       positions: [
         { value: "BRT", label: "BRT" },
@@ -813,7 +813,7 @@ export class OverheadView {
     });
     new ToggleSwitch(bot, {
       x: 668,
-      y: 62,
+      y: 66,
       title: "ANN LT",
       positions: [
         { value: "TEST", label: "TEST" },
@@ -825,11 +825,11 @@ export class OverheadView {
     });
 
     drawFlowLine(bot, "436,92 738,92", { color: "#6c7c8c", width: 1 });
-    drawPanelLabel(bot, 588, 104, "SIGNS", { size: 9.5 });
+    drawPanelLabel(bot, 588, 102, "SIGNS", { size: 9 });
 
     this._swSeatBelts = new ToggleSwitch(bot, {
       x: 476,
-      y: 142,
+      y: 148,
       title: "SEAT BELTS",
       positions: [{ value: true, label: "ON" }, { value: false, label: "OFF" }],
       initialIndex: 1,
@@ -837,7 +837,7 @@ export class OverheadView {
     });
     this._swNoSmoking = new ToggleSwitch(bot, {
       x: 568,
-      y: 142,
+      y: 148,
       title: "NO SMOKING",
       positions: [{ value: true, label: "ON" }, { value: false, label: "OFF" }],
       initialIndex: 1,
@@ -845,7 +845,7 @@ export class OverheadView {
     });
     this._swEmerExit = new ToggleSwitch(bot, {
       x: 668,
-      y: 142,
+      y: 148,
       title: "EMER EXIT LT",
       positions: [
         { value: "ON", label: "ON" },
